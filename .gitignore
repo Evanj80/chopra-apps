@@ -1,0 +1,13 @@
+.build/
+node_modules/
+.DS_Store
+
+# Keep local deployment credentials out of the repository.
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx

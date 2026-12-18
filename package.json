@@ -1,0 +1,17 @@
+{
+  "name": "chopra-apps",
+  "private": true,
+  "scripts": {
+    "start": "./run.sh",
+    "test": "node tests/run.mjs",
+    "verify:e2e": "node tests/run.mjs e2e",
+    "test:apps": "node tests/run.mjs apps",
+    "test:large": "node tests/run.mjs large",
+    "test:design": "node tests/run.mjs design",
+    "test:containers": "node tests/run.mjs containers",
+    "test:containers:large": "node tests/run.mjs containers-large"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

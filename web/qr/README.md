@@ -1,0 +1,1 @@
+Vendored ESM files from @paulmillr/qr 0.3.0 under the MIT license. The npm tarball SHA-256 is d32744663a484e79f24d9fe06b8699c31cfb29a45b547414fb3bd71a28843236. Only the two JavaScript modules and license are packaged. No external QR service is used.

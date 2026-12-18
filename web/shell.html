@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>ChopraChat &amp; ChopraShare</title>
+    <link rel="icon" type="image/svg+xml" />
+    <link rel="stylesheet" href="/shell.css" />
+    <script defer src="/wasm_exec.js"></script>
+    <script type="module" src="/shell.js"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="chat-icon" viewBox="0 0 24 24">
+        <path d="M7 19l-4 2 1.3-5A9 9 0 1 1 7 19Z" />
+        <path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.5" />
+      </symbol>
+      <symbol id="share-icon" viewBox="0 0 24 24">
+        <path d="M2 7V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20" />
+      </symbol>
+      <symbol id="qr-icon" viewBox="0 0 24 24">
+        <path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h-2zM21 15v3M15 21h6" />
+      </symbol>
+      <symbol id="help-icon" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M9.5 9a2.6 2.6 0 1 1 4 2.3q-1.5.9-1.5 2.2M12 17h.01" />
+      </symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2.5" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v1" />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="copy-icon" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="13" height="13" rx="3" />
+        <path d="M5 16q-2 0-2-3V6q0-3 3-3h7q3 0 3 2" />
+      </symbol>
+      <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="clip" viewBox="0 0 24 24">
+        <path d="m21 11-9 9a6.3 6.3 0 0 1-9-9l9-9a4.3 4.3 0 0 1 6 6l-9 9a2.2 2.2 0 0 1-3-3l8-8" />
+      </symbol>
+      <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></symbol>
+      <symbol id="upload" viewBox="0 0 24 24">
+        <path d="M12 15V3M7 8l5-5 5 5M3 15v3q0 3 3 3h12q3 0 3-3v-3" />
+      </symbol>
+      <symbol id="file" viewBox="0 0 24 24">
+        <path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM13 2v6h6M8 13h7m-7 4h5" />
+      </symbol>
+      <symbol id="sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4.6" />
+        <path
+          d="M12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.5 4.5 6 6M18 18l1.5 1.5M4.5 19.5 6 18M18 6l1.5-1.5"
+        />
+      </symbol>
+      <symbol id="moon" viewBox="0 0 24 24">
+        <path d="M21.4 13.9A9.5 9.5 0 0 1 10.1 2.6a9.5 9.5 0 1 0 11.3 11.3Z" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5.5 5.5L20 6.5" /></symbol>
+      <symbol id="timer" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.1" />
+        <path d="M12 6.5V12l3.5 2.3" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7" /></symbol>
+      <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+      <symbol id="picture" viewBox="0 0 24 24">
+        <rect x="2.5" y="4" width="19" height="16" rx="3" />
+        <path d="m3 17 5-5 3 3 5-6 5 6" />
+        <circle cx="8" cy="9" r="1" />
+      </symbol>
+      <symbol id="movie" viewBox="0 0 24 24">
+        <rect x="2.5" y="5" width="13" height="14" rx="3" />
+        <path d="m15.5 10 6-4v12l-6-4" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 15V3M7 10l5 5 5-5M3 15v3q0 3 3 3h12q3 0 3-3v-3" />
+      </symbol>
+      <symbol id="external" viewBox="0 0 24 24">
+        <path d="M12 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-7M11 13 21 3M14 3h7v7" />
+      </symbol>
+    </svg>
+    <header class="mast">
+      <div class="word"><img src="/logo.svg" alt="" /><span data-app-name></span></div>
+      <nav aria-label="Choose an app">
+        <a href="/chat/"
+          ><svg><use href="#chat-icon" /></svg>Chat</a
+        >
+        <a href="/share/"
+          ><svg><use href="#share-icon" /></svg>Share</a
+        >
+      </nav>
+      <div class="tools">
+        <button class="icon" id="lockApp" aria-label="Lock this app" title="Lock this app">
+          <svg><use href="#lock" /></svg>
+        </button>
+        <button class="icon" id="theme" aria-label="Switch appearance">
+          <svg><use href="#moon" /></svg>
+        </button>
+        <button class="help icon" aria-label="How it works" title="How it works">
+          <svg><use href="#help-icon" /></svg>
+        </button>
+      </div>
+    </header>
+    <main id="landing" hidden>
+      <div class="signal" aria-hidden="true">
+        <i></i><i></i><i></i><img id="hero" width="78" height="78" alt="" />
+        <svg id="finishMark"><use href="#check" /></svg>
+      </div>
+      <h1 id="title" tabindex="-1"></h1>
+      <p id="intro"></p>
+      <div class="controls">
+        <section id="start">
+          <button id="create" class="primary" disabled>
+            <svg><use href="#plus" /></svg><span></span>
+          </button>
+          <div class="divider">or</div>
+          <form id="join">
+            <input
+              id="code"
+              placeholder="Paste a link or code"
+              aria-label="One-time invite code"
+              aria-describedby="warning"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              autocorrect="off"
+              maxlength="512"
+              required
+            />
+            <button id="scanQR" type="button" title="Scan QR code" aria-label="Scan QR code">
+              <svg><use href="#qr-icon" /></svg>
+            </button>
+            <button id="joinButton" type="submit" disabled>Join</button>
+          </form>
+        </section>
+        <section id="waiting" hidden>
+          <div class="row">
+            <label for="invite">Invite code</label>
+            <div class="expires">
+              <svg><use href="#timer" /></svg><time id="expiry"></time>
+            </div>
+          </div>
+          <textarea id="invite" readonly spellcheck="false" rows="3"></textarea>
+          <div class="inviteActions">
+            <button id="copyLink" class="primary" aria-live="polite">
+              <svg><use href="#copy-icon" /></svg><span id="linkText">Copy link</span>
+            </button>
+            <button id="showQR" class="primary" aria-label="Show QR code" title="Show QR code">
+              <svg><use href="#qr-icon" /></svg>
+            </button>
+            <button
+              id="shareLink"
+              class="primary"
+              aria-label="Share invitation"
+              title="Share invitation"
+              hidden
+            >
+              <svg><use href="#upload" /></svg>
+            </button>
+          </div>
+          <button id="copy" aria-live="polite">
+            <svg><use href="#copy-icon" /></svg><span>Copy code</span>
+          </button>
+          <div class="row below">
+            <a id="newTab" target="_blank" rel="noopener noreferrer"
+              >Open another tab <svg><use href="#external" /></svg
+            ></a>
+            <button class="cancel">Cancel</button>
+          </div>
+        </section>
+        <section id="working" hidden>
+          <p id="step" role="status">Connecting…</p>
+          <button class="cancel">Cancel</button>
+        </section>
+        <section id="done" hidden><a id="restart" class="primary">Start again</a></section>
+        <p id="warning" role="alert"></p>
+      </div>
+      <button class="privacy help">
+        <svg><use href="#lock" /></svg>End-to-end encrypted
+      </button>
+    </main>
+    <main id="room" hidden>
+      <section class="board">
+        <div class="bar">
+          <div class="roomBrand"><img alt="" /><span data-app-name></span></div>
+          <button id="security" class="help" aria-label="Encryption and session ID">
+            <span class="session-name"
+              ><span id="roomName"></span><svg><use href="#chevron" /></svg
+            ></span>
+            <span class="connection"><i></i>Connected <span>·</span> Encrypted</span>
+          </button>
+          <button id="end">End session</button>
+        </div>
+        <div class="surface">
+          <div id="drop" hidden>
+            <img src="/share.svg" alt="" />
+            <div>
+              <strong>Drop files here</strong>
+              <p>Up to 1 GB per file</p>
+            </div>
+            <button id="browse" class="primary">
+              <svg><use href="#plus" /></svg>Choose files
+            </button>
+          </div>
+          <div id="feed" role="log" aria-label="Session" aria-live="polite" tabindex="0">
+            <div id="empty">
+              <img alt="" width="52" height="52" />
+              <h3></h3>
+              <p></p>
+            </div>
+          </div>
+          <button id="latest" hidden>
+            <svg><use href="#down" /></svg>Jump to latest
+          </button>
+          <div class="notice" role="status" id="notice"></div>
+          <form id="composer" hidden>
+            <button
+              id="attach"
+              class="icon"
+              type="button"
+              title="Attach photos, videos or files"
+              aria-label="Attach photos, videos or files"
+            >
+              <svg><use href="#plus" /></svg>
+            </button>
+            <div class="write">
+              <textarea
+                id="message"
+                rows="1"
+                placeholder="Message"
+                aria-label="Message"
+                maxlength="2000"
+                autocomplete="off"
+                spellcheck="false"
+              ></textarea>
+              <button class="primary" id="send" aria-label="Send message" disabled>
+                <svg><use href="#up" /></svg>
+              </button>
+            </div>
+          </form>
+          <input type="file" id="picker" multiple hidden />
+        </div>
+        <div class="drop-hint" aria-hidden="true">
+          <svg><use href="#upload" /></svg>Release to share
+        </div>
+      </section>
+    </main>
+    <dialog id="qrDialog" aria-labelledby="qrTitle" aria-describedby="qrNote">
+      <div class="row">
+        <h2 id="qrTitle"></h2>
+        <button class="icon" id="qrClose" aria-label="Close">
+          <svg><use href="#x" /></svg>
+        </button>
+      </div>
+      <canvas id="qrCanvas" aria-label="One-time invitation QR code"></canvas>
+      <video id="camera" muted playsinline></video>
+      <p id="qrNote"></p>
+    </dialog>
+    <dialog id="info" aria-labelledby="info-title">
+      <div class="row">
+        <h2 id="info-title">How it works</h2>
+        <button class="icon" aria-label="Close">
+          <svg><use href="#x" /></svg>
+        </button>
+      </div>
+      <section id="identity" hidden>
+        <h3>Compare session IDs</h3>
+        <p>Confirm that these groups match on both screens.</p>
+        <code id="fingerprint"></code>
+        <p id="cipher"></p>
+      </section>
+      <div id="pairGuide">
+        <h3>Invite one person</h3>
+        <p>
+          Share the link or QR code privately. Your guest has three minutes to unlock the same app
+          and join. Compare session IDs over a trusted channel before sharing.
+        </p>
+      </div>
+      <h3>Stay connected</h3>
+      <p>
+        Keep both tabs open. Messages and files travel between browsers with hybrid post-quantum
+        encryption. Your peer may see your network address. Some networks require a relay.
+      </p>
+      <h3>Save files before leaving</h3>
+      <p>
+        Both views clear when the session ends. Downloads, clipboard copies and temporary browser
+        files may remain.
+      </p>
+    </dialog>
+    <dialog id="leave" aria-labelledby="leave-title">
+      <h2 id="leave-title">End session?</h2>
+      <p id="leave-note">
+        The conversation will disappear for both of you. Download any files you want to keep first.
+      </p>
+      <div class="row">
+        <button id="stay" autofocus>Stay</button><button id="confirm">End session</button>
+      </div>
+    </dialog>
+    <template id="transfer">
+      <article class="transfer">
+        <div class="filedesc">
+          <div class="fileIcon">
+            <svg><use href="#file" /></svg>
+          </div>
+          <div><strong dir="auto"></strong><small></small></div>
+        </div>
+        <div class="preview"></div>
+        <progress hidden></progress>
+        <div class="actions"></div>
+      </article>
+    </template>
+    <noscript>Enable JavaScript and WebAssembly to use this app.</noscript>
+  </body>
+</html>
