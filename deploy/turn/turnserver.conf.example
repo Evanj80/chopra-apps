@@ -1,0 +1,33 @@
+# Example only. Set the correct relay interface, external mapping, authorized realm
+# and a private shared secret in a separate restricted deployment file before use.
+realm=turn.evanchopra.com
+listening-port=3478
+min-port=49160
+max-port=49259
+fingerprint
+use-auth-secret
+# static-auth-secret must be set at deployment.
+# external-ip=public-ip/private-relay-ip
+no-tls
+no-dtls
+no-tcp-relay
+no-multicast-peers
+no-stdout-log
+log-file=/dev/null
+simple-log
+pidfile=/tmp/turn.pid
+userdb=/tmp/turn.db
+user-quota=4
+total-quota=40
+max-bps=12500000
+stale-nonce=600
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
