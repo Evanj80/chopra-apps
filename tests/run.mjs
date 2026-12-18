@@ -53,6 +53,7 @@ try {
   if (suite === "full") await import("./browsers.mjs");
   if (suite === "design") await import("./design.mjs");
   if (suite.endsWith("large")) await import("./large.mjs");
+  if (stack) await import("./containers.mjs");
   if (suite === "e2e") await import("./e2e.mjs");
 } finally {
   delete process.env.TEST_PASSWORD;

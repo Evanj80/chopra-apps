@@ -106,10 +106,22 @@ func TestAppBinding(t *testing.T) {
 			peer.Service, peer.Origin = tc.joiner, tc.origin
 			a, b := net.Pipe()
 			done := make(chan error, 1)
-			go func() { _, _, err := host.Connect(a); a.Close(); done <- err }()
+			// Keep a successful connection open until both peers clear their
+			// handshake deadlines. Close immediately on error to unblock reads.
+			go func() {
+				_, _, err := host.Connect(a)
+				if err != nil {
+					a.Close()
+				}
+				done <- err
+			}()
 			_, _, guestErr := peer.Connect(b)
-			b.Close()
+			if guestErr != nil {
+				b.Close()
+			}
 			hostErr := <-done
+			a.Close()
+			b.Close()
 			if (guestErr == nil) != tc.ok || (hostErr == nil) != tc.ok {
 				t.Fatalf("host %v guest %v", hostErr, guestErr)
 			}
