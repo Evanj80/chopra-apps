@@ -50,6 +50,7 @@ try {
   if (stack) await import("./gate.mjs");
   if (suite === "containers") await import("./invites.mjs");
   if (["full", "apps", "containers"].includes(suite)) await import("./apps.mjs");
+  if (["full", "security", "containers"].includes(suite)) await import("./security.mjs");
   if (suite === "full") await import("./browsers.mjs");
   if (suite === "design") await import("./design.mjs");
   if (suite.endsWith("large")) await import("./large.mjs");

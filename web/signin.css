@@ -93,3 +93,22 @@ button:disabled {
   margin-top: 12px;
   min-height: 40px;
 }
+a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  font-size: 13px;
+  color: light-dark(#67676f, #acacb4);
+  text-decoration: none;
+}
+a:hover {
+  color: inherit;
+  text-decoration: underline;
+}
+a svg {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  width: 14px;
+}

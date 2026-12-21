@@ -8,11 +8,11 @@ Design proposal · Updated December 17, 2026 · No deployment or server changes
 
 ## Local validation · December 17, 2026
 
-The [local proof and reproduction steps](README.md) demonstrate Go WebAssembly TLS 1.3 with X25519MLKEM768 over WebRTC between Chrome and Firefox on the same Mac. Both creator roles and two Chrome tabs passed. Two isolated Firefox processes failed ICE connectivity before TLS. The proof uses a single local test protocol. Independent review and external networking remain open.
+The [local proof and reproduction steps](GUIDE.md#reproduce-the-verification) demonstrate Go WebAssembly TLS 1.3 with X25519MLKEM768 over WebRTC between Chrome and Firefox on the same Mac. Both creator roles and two Chrome tabs passed. Two isolated Firefox processes failed ICE connectivity before TLS. The proof uses a single local test protocol. Independent review and external networking remain open.
 
 ## Product
 
-Two people open the same site. One clicks **Start a chat** or **Start sharing**, then sends a one-time code through a trusted private channel. The other pastes the code and clicks **Join**. Both can compare the session ID derived from the authenticated session. A new peer requires a new code. No account, contact list, nearby stranger discovery or inbox.
+Two people open the same site. One clicks **Start a chat** or **Start sharing**, then sends a one-time code through a trusted private channel. The other pastes the code and clicks **Join**. Both can compare the 60-digit safety number or scan the other device’s verification QR. A checkmark records a manual confirmation on this device until the session ends. A new peer requires a new code. No account, contact list, nearby stranger discovery or inbox.
 
 - **share.evanchopra.com** offers drag-and-drop and a mobile file picker. The receiver sees an encrypted offer with filename, size and type only after pairing. Accept or decline, show progress and cancellation, then verify completion before marking a file received. Support both directions. Never auto-open content.
 - **chat.evanchopra.com** provides live one-to-one plain-text chat with delivery acknowledgements and an End button. No link previews, push notifications, search index or offline queue. Clear the view on exit. A refresh or lost session requires pairing again.

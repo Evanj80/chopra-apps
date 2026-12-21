@@ -245,7 +245,7 @@ func (h *service) localFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
-	case "/shell.css", "/shell.js", "/chat.js", "/share.js", "/invites.js", "/qr/index.js", "/qr/decode.js":
+	case "/shell.css", "/shell.js", "/chat.js", "/share.js", "/invites.js", "/qr.js", "/security.js", "/qr/index.js", "/qr/decode.js":
 		http.ServeFile(w, r, "web"+path)
 	case "/proof.wasm", "/wasm_exec.js":
 		if path == "/proof.wasm" {

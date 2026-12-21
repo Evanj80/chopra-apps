@@ -55,26 +55,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require private repository and version tag
+      - name: Require a version tag and a private container package
         env:
-          PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test "$PRIVATE" = true
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]]
+          test "$(gh api users/Evanj80/packages/container/chopra-apps --jq .visibility)" = private
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Build and push without publishing GitHub event metadata
         id: package
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/evanj80/chopra-apps:${{ github.ref_name }}
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+        run: |
+          # The push event contains the pusher's email. Keep it out of
+          # provenance and keep the full build record off public Actions.
+          metadata="$RUNNER_TEMP/build-metadata.json"
+          env -u GITHUB_ACTIONS -u GITHUB_EVENT_PATH docker buildx build \
+            --platform linux/amd64,linux/arm64 --provenance=mode=min \
+            --tag "ghcr.io/evanj80/chopra-apps:$GITHUB_REF_NAME" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$metadata" --push .
+          digest=$(jq -er '.["containerimage.digest"]' "$metadata")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Record immutable reference and verify visibility
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

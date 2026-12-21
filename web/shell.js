@@ -1,3 +1,4 @@
+import { setupSecurity } from "/security.js";
 import { setupInvites, clearInvite } from "/invites.js";
 import { setupChat } from "/chat.js";
 import { setupSharing } from "/share.js";
@@ -10,7 +11,8 @@ const appIcon = "/" + app + ".svg";
 const prefix = app + "1.";
 const label = chat ? "Private Chat" : "File Sharing";
 const abort = new AbortController();
-let settings;
+const security = setupSecurity(el, app, stop);
+let settings, creator;
 let ended = false,
   live = false,
   pc,
@@ -97,11 +99,11 @@ function stop(reason, completed = false) {
   files?.clear();
   chatUI?.clear();
   for (const id of ["message", "picker", "invite", "code"]) el(id).value = "";
-  for (const id of ["fingerprint", "cipher", "feed", "notice"]) el(id).replaceChildren();
+  for (const id of ["feed", "notice"]) el(id).replaceChildren();
   clearInvite();
   el("info").close();
   el("leave").close();
-  el("identity").hidden = true;
+  security.clear();
   el("room").hidden = true;
   document.body.classList.remove("active", "dragging");
   el("finishMark")
@@ -111,12 +113,7 @@ function stop(reason, completed = false) {
   el("latest").hidden = true;
 }
 window.addEventListener("pagehide", () => stop("This session is no longer active."));
-for (const b of document.querySelectorAll(".help"))
-  b.onclick = () => {
-    el("info-title").textContent = live ? "Session details" : "How it works";
-    el("pairGuide").hidden = live;
-    el("info").showModal();
-  };
+for (const b of document.querySelectorAll(".help")) b.onclick = () => el("info").showModal();
 el("info").addEventListener("click", (e) => {
   if (e.target !== el("info")) return;
   const r = e.target.getBoundingClientRect();
@@ -174,10 +171,7 @@ window.proofEvent = (kind, args) => {
     if (kind === "failed") return stop(args[0]);
     if (kind === "verified") {
       clearTimeout(timer);
-      const [version, group, , cipher, id] = args;
-      el("fingerprint").textContent = id.match(/.{4}/g).join(" ");
-      el("cipher").textContent = [version, group, cipher].join(" · ");
-      el("identity").hidden = false;
+      security.setProof(args, creator);
       el("landing").hidden = true;
       el("room").hidden = false;
       document.body.classList.add("active");
@@ -264,6 +258,7 @@ async function pair(host) {
   };
   if (!host && !field.value.trim().startsWith(prefix))
     return warning("Paste a code created in " + (chat ? "Chat" : "Share") + ".");
+  creator = host;
   let code = host ? window.proofAPI("create") : "";
   const room = host
     ? code.split(".")[0]

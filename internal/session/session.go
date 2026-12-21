@@ -173,6 +173,13 @@ func (p *Peer) Connect(raw net.Conn) (*tls.Conn, Proof, error) {
 		return nil, Proof{}, err
 	}
 	id := sha256.Sum256(binding)
+	fingerprint := hex.EncodeToString(id[:12]) // retain the diagnostic lab format
+	if p.Service == "chat" || p.Service == "share" {
+		// Take 60 decimal digits from the full hash (about 199 bits). This
+		// display value is never used as an invitation or an encryption key.
+		digits := strings.Repeat("0", 60) + new(big.Int).SetBytes(id[:]).String()
+		fingerprint = digits[len(digits)-60:]
+	}
 	return c, Proof{tls.VersionName(s.Version), s.CurveID.String(), tls.CipherSuiteName(s.CipherSuite),
-		hex.EncodeToString(id[:12]), uint16(s.CurveID)}, nil
+		fingerprint, uint16(s.CurveID)}, nil
 }

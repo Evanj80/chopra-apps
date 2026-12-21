@@ -11,7 +11,15 @@ try {
     const http = page.request;
     const post = (path, data = {}, from = base) =>
       http.post(base + "/" + app + "/" + path, { data, headers: { Origin: from } });
-    for (const file of ["shell.js", "proof.wasm", "wasm_exec.js", "shell.css", app + "/settings"]) {
+    for (const file of [
+      "shell.js",
+      "qr.js",
+      "security.js",
+      "proof.wasm",
+      "wasm_exec.js",
+      "shell.css",
+      app + "/settings",
+    ]) {
       assert.equal((await http.get(base + "/" + file)).status(), 401, file);
     }
     for (const path of ["publish", "wait", "answer", "take"])

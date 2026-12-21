@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { unlock } from "./access.mjs";
-const dir = "screenshots";
+const dir = process.env.DESIGN_DIR || "screenshots";
 await mkdir(dir, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome" });
 const desktop = { width: 1190, height: 780 },
@@ -56,9 +56,17 @@ async function run(app) {
   await mobile.tap("#joinButton");
   await Promise.all(pair.map((p) => p.locator("#room").waitFor()));
   for (const p of pair) assert.equal((await p.textContent(".roomBrand")).trim(), name);
-  await mobile.tap("#security");
-  await mobile.locator("#fingerprint").waitFor();
-  await mobile.click("#info button");
+  for (const p of pair) {
+    const device = p === mobile ? "mobile" : "desktop";
+    await p.click("#security");
+    await p.locator("#tlsVersion").waitFor();
+    await capture(p, app + "-security-" + device);
+    await p.click("#verifyRecipient");
+    await p.locator("#fingerprint").waitFor();
+    await capture(p, app + "-verify-" + device);
+    await p.click("#markVerified");
+    await p.locator("#verifiedMark").waitFor();
+  }
   const sender = async (p, text) => {
     await p.fill("#message", text);
     await p.click("#send");
@@ -118,7 +126,9 @@ async function run(app) {
   await desktopPage.click("#confirm");
   await Promise.all(pair.map((p) => p.locator("#done").waitFor()));
   for (const p of pair) await p.close();
-  console.log("PASS " + app + " desktop, mobile, themes, session ID and end dialog");
+  console.log(
+    "PASS " + app + " desktop, mobile, themes, security panel, safety number and end dialog",
+  );
 }
 try {
   for (const app of ["chat", "share"]) await run(app);

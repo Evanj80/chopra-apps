@@ -1,4 +1,5 @@
 **
+!LICENSE
 !go.mod
 !cmd/
 !cmd/local/
@@ -17,6 +18,8 @@ web/*
 !web/*.svg
 **/*_test.go
 !web/invites.js
+!web/security.js
+!web/qr.js
 !web/qr/
 !web/qr/index.js
 !web/qr/decode.js

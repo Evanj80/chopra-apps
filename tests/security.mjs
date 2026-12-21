@@ -1,0 +1,135 @@
+// End-to-end checks with two isolated browsers. No physical camera, clipboard,
+// invitation or fingerprint is written to disk.
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { browserOptions, unlock } from "./access.mjs";
+
+const chrome = await chromium.launch({ channel: "chrome" });
+const show = async (p) => {
+  await p.click("#security");
+  await p.click("#verifyRecipient");
+  await p.locator("#safetyCanvas").waitFor();
+};
+const snapshot = async (p) =>
+  p.locator("#safetyCanvas").evaluate(async (canvas) => {
+    const { default: decode } = await import("/qr/decode.js");
+    return {
+      data: canvas.toDataURL(),
+      value: decode(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height)),
+    };
+  });
+async function fakeCamera(p, image) {
+  await p.evaluate(async (data) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 640;
+    const context = canvas.getContext("2d");
+    const img = new Image();
+    img.src = data;
+    await img.decode();
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = canvas.captureStream(10);
+      window.testTrack = stream.getVideoTracks()[0];
+      const paint = () => {
+        if (window.testTrack.readyState === "ended") return;
+        context.drawImage(img, 0, 0, 640, 640);
+        setTimeout(paint, 100);
+      };
+      paint();
+      return stream;
+    };
+  }, image);
+}
+async function scan(p, image, message) {
+  await fakeCamera(p, image);
+  await p.click("#scanSafety");
+  await p.locator("#comparisonResult").filter({ hasText: message }).waitFor();
+  assert(await p.evaluate(() => window.testTrack.readyState === "ended"));
+}
+async function join(a, b) {
+  await a.click("#create");
+  await a.locator("#invite").waitFor();
+  await a.click("#showQR");
+  const invite = await a.locator("#qrCanvas").evaluate((c) => c.toDataURL());
+  await a.click("#qrClose");
+  await b.fill("#code", await a.inputValue("#invite"));
+  await b.click("#joinButton");
+  await Promise.all([a, b].map((p) => p.locator("#room").waitFor()));
+  return invite;
+}
+try {
+  for (const app of ["chat", "share"]) {
+    const a = await chrome.newPage(browserOptions);
+    const b = await chrome.newPage({ ...browserOptions, viewport: { width: 320, height: 610 } });
+    const pair = [a, b];
+    for (const p of pair) {
+      p.setDefaultTimeout(12000);
+      await unlock(p, app);
+    }
+    const invite = await join(a, b);
+    let requests = 0;
+    const count = () => requests++;
+    for (const p of pair) p.on("request", count);
+    await Promise.all(pair.map(show));
+    const host = await snapshot(a),
+      guest = await snapshot(b);
+    const digits = (await a.textContent("#fingerprint")).replaceAll(" ", "");
+    assert(/^\d{60}$/.test(digits));
+    assert(host.value === "chopra-verify:1:" + app + ":host:" + digits);
+    assert(guest.value === "chopra-verify:1:" + app + ":guest:" + digits);
+    assert(
+      await b.locator("#securityPanel").evaluate((panel) => panel.scrollWidth <= panel.clientWidth),
+    );
+    await scan(b, invite, "Scan a safety number");
+    await scan(b, guest.data, "your own code");
+    assert(await b.locator("#verifiedMark").isHidden());
+    await scan(b, host.data, "Safety numbers match");
+    assert(await b.locator("#verifiedMark").isHidden());
+    await b.click("#markVerified");
+    assert(await b.locator("#verifiedMark").isVisible());
+    assert(await a.locator("#verifiedMark").isHidden());
+    await scan(a, guest.data, "Safety numbers match");
+    await a.click("#markVerified");
+    await show(b);
+    await b.evaluate(
+      () =>
+        (navigator.mediaDevices.getUserMedia = async () => {
+          throw new Error("unavailable");
+        }),
+    );
+    await b.click("#scanSafety");
+    await b.getByText(/Camera unavailable/).waitFor();
+    await b.click("#securityBack");
+    await b.click("#securityClose");
+    assert.equal(requests, 0, "comparison must work without contacting any server");
+    for (const p of pair) p.off("request", count);
+    await a.click("#end");
+    await a.click("#confirm");
+    for (const p of pair) {
+      await p.locator("#done").waitFor();
+      assert.equal(await p.textContent("#fingerprint"), "");
+      assert.equal(await p.textContent("#cipher"), "");
+      assert.equal(await p.locator("#safetyCanvas").evaluate((c) => c.width), 0);
+      await p.reload();
+      await p.locator("#create:enabled").waitFor();
+    }
+    await join(a, b);
+    assert(await b.locator("#verifiedMark").isHidden());
+    await show(b);
+    assert((await snapshot(b)).value !== guest.value, "fresh session must have a fresh number");
+    await b.click("#markVerified");
+    await show(b);
+    await scan(b, host.data, "Safety numbers differ");
+    assert(await b.locator("#markVerified").isHidden());
+    assert(await b.locator("#verifiedMark").isHidden());
+    await b.click("#endUnsafe");
+    await Promise.all(pair.map((p) => p.locator("#done").waitFor()));
+    for (const p of pair) await p.close();
+    console.log(
+      "PASS",
+      app,
+      "safety QR both ways, own/invite/stale QR rejection, fresh numbers, camera cleanup, local-only checks",
+    );
+  }
+} finally {
+  await chrome.close();
+}

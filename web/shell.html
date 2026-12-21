@@ -25,6 +25,13 @@
         <circle cx="12" cy="12" r="9.5" />
         <path d="M9.5 9a2.6 2.6 0 1 1 4 2.3q-1.5.9-1.5 2.2M12 17h.01" />
       </symbol>
+      <symbol id="verified-icon" viewBox="0 0 24 24">
+        <path
+          d="M12 2 15 4 19 4.5 20 8 22 12 20 15 19 19 15 20 12 22 9 20 5 19 4 15 2 12 4 8 5 4.5 9 4Z"
+          fill="currentColor"
+        />
+        <path d="m7.6 12 2.9 2.9 5.9-6" stroke="white" stroke-width="2.2" />
+      </symbol>
       <symbol id="lock" viewBox="0 0 24 24">
         <rect x="5" y="10" width="14" height="11" rx="2.5" />
         <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v1" />
@@ -174,19 +181,31 @@
         <section id="done" hidden><a id="restart" class="primary">Start again</a></section>
         <p id="warning" role="alert"></p>
       </div>
-      <button class="privacy help">
-        <svg><use href="#lock" /></svg>End-to-end encrypted
-      </button>
+      <footer class="privacy">
+        <button class="help">
+          <svg><use href="#lock" /></svg>End-to-end encrypted
+        </button>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/Evanj80/chopra-apps" target="_blank" rel="noopener noreferrer">
+          GitHub <svg aria-hidden="true"><use href="#external" /></svg>
+        </a>
+      </footer>
     </main>
     <main id="room" hidden>
       <section class="board">
         <div class="bar">
           <div class="roomBrand"><img alt="" /><span data-app-name></span></div>
-          <button id="security" class="help" aria-label="Encryption and session ID">
+          <button id="security" aria-label="Session security" aria-haspopup="dialog">
             <span class="session-name"
-              ><span id="roomName"></span><svg><use href="#chevron" /></svg
+              ><span id="roomName"></span
+              ><span id="verifiedMark" hidden
+                ><svg><use href="#verified-icon" /></svg></span
+              ><svg><use href="#chevron" /></svg
             ></span>
-            <span class="connection"><i></i>Connected <span>·</span> Encrypted</span>
+            <span class="connection"
+              ><svg><use href="#lock" /></svg
+              ><span id="connectionLabel">End-to-end encrypted</span></span
+            >
           </button>
           <button id="end">End session</button>
         </div>
@@ -262,17 +281,12 @@
           <svg><use href="#x" /></svg>
         </button>
       </div>
-      <section id="identity" hidden>
-        <h3>Compare session IDs</h3>
-        <p>Confirm that these groups match on both screens.</p>
-        <code id="fingerprint"></code>
-        <p id="cipher"></p>
-      </section>
       <div id="pairGuide">
         <h3>Invite one person</h3>
         <p>
           Share the link or QR code privately. Your guest has three minutes to unlock the same app
-          and join. Compare session IDs over a trusted channel before sharing.
+          and join. Tap the session title and compare safety numbers over a trusted channel before
+          sharing.
         </p>
       </div>
       <h3>Stay connected</h3>
@@ -285,6 +299,85 @@
         Both views clear when the session ends. Downloads, clipboard copies and temporary browser
         files may remain.
       </p>
+    </dialog>
+    <dialog id="securityPanel" aria-labelledby="securityTitle">
+      <div class="securityNav">
+        <button class="icon" id="securityBack" aria-label="Back to session security" hidden>
+          <svg><use href="#chevron" /></svg>
+        </button>
+        <h2 tabindex="-1" id="securityTitle">Session security</h2>
+        <div>
+          <button
+            class="icon"
+            id="copyNumber"
+            title="Copy safety number"
+            aria-label="Copy safety number"
+            hidden
+          >
+            <svg><use href="#copy-icon" /></svg>
+          </button>
+          <button class="icon" id="securityClose" aria-label="Close">
+            <svg><use href="#x" /></svg>
+          </button>
+        </div>
+      </div>
+      <section id="securitySummary">
+        <div class="secureSeal">
+          <svg><use href="#lock" /></svg>
+        </div>
+        <h3>End-to-end encrypted</h3>
+        <p>
+          Your browsers established a hybrid post-quantum connection. Classical-only connections are
+          blocked.
+        </p>
+        <dl class="negotiated">
+          <div>
+            <dt>Protocol</dt>
+            <dd id="tlsVersion"></dd>
+          </div>
+          <div>
+            <dt>Key exchange</dt>
+            <dd id="keyExchange"></dd>
+          </div>
+          <div>
+            <dt>TLS group</dt>
+            <dd id="groupID"></dd>
+          </div>
+          <div>
+            <dt>Cipher</dt>
+            <dd id="cipher"></dd>
+          </div>
+          <div>
+            <dt>Invitation</dt>
+            <dd>Authenticated</dd>
+          </div>
+        </dl>
+        <div class="row recipient"><strong>Recipient</strong><span id="peerStatus"></span></div>
+        <button class="primary" id="verifyRecipient">Verify recipient</button>
+        <a
+          class="source"
+          href="https://github.com/Evanj80/chopra-apps"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          View source on GitHub <svg aria-hidden="true"><use href="#external" /></svg>
+        </a>
+      </section>
+      <section id="comparison" hidden>
+        <p>Scan each other’s codes in person or compare all 60 digits over a trusted call.</p>
+        <button id="showSafety" aria-label="Tap to scan the other person's safety number">
+          <canvas id="safetyCanvas" aria-label="Your safety number QR code"></canvas>
+        </button>
+        <video id="verifyVideo" muted playsinline hidden></video>
+        <button id="scanSafety">
+          <svg><use href="#qr-icon" /></svg><span id="scanLabel">Scan QR code</span>
+        </button>
+        <code id="fingerprint" dir="ltr" aria-label="Safety number"></code>
+        <p id="comparisonResult" role="status"></p>
+        <button class="primary" id="markVerified">Mark as verified</button>
+        <button class="primary" id="endUnsafe" hidden>End session</button>
+        <p class="localOnly">Verification applies only to this session on this device.</p>
+      </section>
     </dialog>
     <dialog id="leave" aria-labelledby="leave-title">
       <h2 id="leave-title">End session?</h2>

@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { checkServerHello } from "./tls.mjs";
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve(".build/browsers");
 const { chromium, firefox } = await import("playwright");
-import { browserOptions, origin, unlock } from "./access.mjs";
+import { browserOptions, checkSourceLink, origin, unlock } from "./access.mjs";
 const chrome = await chromium.launch({ channel: "chrome" });
 const fox = await firefox.launch();
 const snap = async (p, name) => {
@@ -72,7 +72,32 @@ async function test(app) {
     await Promise.all([a, b].map((p) => p.locator("#room").waitFor()));
     const fingerprint = await a.textContent("#fingerprint");
     assert.equal(fingerprint, await b.textContent("#fingerprint"));
-    assert.match(fingerprint, /^[a-f0-9 ]{29}$/);
+    assert.match(fingerprint, /^(?:\d{5} ){11}\d{5}$/);
+    for (const p of [a, b]) {
+      await p.click("#security");
+      await checkSourceLink(p);
+      assert.equal(await p.textContent("#tlsVersion"), "TLS 1.3");
+      assert.equal(await p.textContent("#keyExchange"), "X25519MLKEM768");
+      assert.equal(await p.textContent("#groupID"), "4588");
+      assert.match(await p.textContent("#cipher"), /^TLS_(?:AES|CHACHA20)_/);
+      assert.equal(await p.textContent("#peerStatus"), "Not verified");
+      await p.click("#verifyRecipient");
+      await p.locator("#safetyCanvas").waitFor();
+    }
+    await b.click("#markVerified");
+    assert(await b.locator("#verifiedMark").isVisible());
+    assert(await a.locator("#verifiedMark").isHidden());
+    await a.click("#securityClose");
+    await b.click("#security");
+    assert.equal(await b.textContent("#peerStatus"), "Verified on this device");
+    await b.click("#verifyRecipient");
+    await b.click("#markVerified");
+    assert(await b.locator("#verifiedMark").isHidden());
+    console.log(
+      "PASS",
+      app,
+      "live TLS details, matching safety numbers, local verification and clearing",
+    );
     const sample = async (p) => Buffer.from(await p.evaluate(() => window.sample));
     checkServerHello(await sample(a));
     const marker = "test-" + randomBytes(15).toString("hex");

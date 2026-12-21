@@ -10,12 +10,14 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /server ./cmd/local
-COPY web/invites.js web/shell.html web/shell.css web/shell.js web/signin.html web/signin.css web/signin.js web/chat.js web/share.js web/chat.svg web/share.svg web/logo.svg /www/
+COPY web/security.js web/qr.js web/invites.js web/shell.html web/shell.css web/shell.js web/signin.html web/signin.css web/signin.js web/chat.js web/share.js web/chat.svg web/share.svg web/logo.svg /www/
 COPY web/qr/index.js web/qr/decode.js web/qr/LICENSE-MIT /www/qr/
 RUN cd /www && sha256sum *.* qr/* > SHA256SUMS
 
 FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/Evanj80/chopra-apps"
+COPY LICENSE /licenses/chopra-apps
+COPY --from=build /usr/local/go/LICENSE /licenses/go
 COPY --from=build /server /server
 COPY --from=build /www /www
 USER 65532:65532

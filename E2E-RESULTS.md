@@ -1,8 +1,8 @@
 # Local end-to-end encryption check
 
-Passed on 2026-12-18T05:25:22.225Z. Run `npm run verify:e2e` to repeat this test with fresh synthetic data.
+Passed on 2026-12-21T05:55:26.830Z. Run `npm run verify:e2e` to repeat this test with fresh synthetic data.
 
-WASM SHA-256 `9ead683e38203efd3602808b8fcb14f6707f809db1971b743de83d8fff6550f1`
+WASM SHA-256 `f296f6a5fc89a38acf5b8fd5216191a4ba94015bf7499383618e16644e558c05`
 
 ## Observations
 
@@ -27,10 +27,10 @@ The two messages had the same plaintext digest and distinct TLS record digests. 
 
 | SHA-256 input | Digest |
 |---|---|
-| Message | `e800688bda655c3eba80a5f775e5c3434da7710880379d6db8cc71bf263a0efe` |
-| First encrypted send | `928af9191af62de72c184363b41cccf5bb1d0bc87badcd4bdc7a47a502b27a71` |
-| Second encrypted send | `dae955917f67ee98938d7b973e7c6aa19851163b50fcb3909d2e21c7af3cb365` |
-| 64 KiB block | `8cbe0b3275a5a76763f2dcf4f136c893f1bdd85ae0aa76f481c320df16ddc4ad` |
+| Message | `f6a551954215be0bc4dd3cb50e6f97b4b297c44409e2dcbb4db63327ad41fce9` |
+| First encrypted send | `24f84178a8811502e64523750e302ee75caef446728ee2ea4fd8085ed3fdf466` |
+| Second encrypted send | `5b969a454514e1ae7044feacad6990338ca2c4215fadd5f370d2a51d7dfe6fd8` |
+| 64 KiB block | `1a3b332bc140def06b32eced31313b0e93b0a2b77959cfc921234a30532247bb` |
 
 ### Firefox → Chrome
 
@@ -38,10 +38,10 @@ The two messages had the same plaintext digest and distinct TLS record digests. 
 
 | SHA-256 input | Digest |
 |---|---|
-| Message | `890199b0d4a9d3b781490640d13a346a863e3fc74aa225cd415371e81471311a` |
-| First encrypted send | `731444ee50afc61e970d6dba756da486b8072c7a6947b0a39cc84bf7653d995f` |
-| Second encrypted send | `48475b7c870cef4b2850ec7095b1a97fe9b714b2b057f8b0e5fc529c6ec3624a` |
-| 64 KiB block | `cdf7718990dc5194bbaf8694c22f9b0b987fbb8bf6babca63d38a0731dd971b2` |
+| Message | `29e7006585cd1db5b1f9f7f62a5c46888f9d5b45bd803d8973ca781b8d47bb1c` |
+| First encrypted send | `197aa6045bbb592ea32f8ae845f0c6e1dfefcdda41776e55b1b4f25c4733c49f` |
+| Second encrypted send | `0e6cec9505eaaec9ef2a0829c6525082cb7a20d3f49018c32e160737fe6d49fd` |
+| 64 KiB block | `6990f2a922457a185f53f3f8cd7a9164fe7289f160bcb8976945f0dd70a454fc` |
 
 ## Limits
 

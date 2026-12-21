@@ -1,3 +1,4 @@
+import { drawQR, readQR } from "/qr.js";
 // Treat scans as data. Never visit a scanned URL or put invitation data in the DOM as HTML.
 const el = (id) => document.getElementById(id);
 const base = location.origin + location.pathname;
@@ -22,16 +23,10 @@ function acceptLink() {
   } else el("warning").textContent = "This invite link is invalid.";
 }
 
-let timer;
-let stream;
-let generation = 0;
+let camera;
 export function clearInvite() {
-  generation++;
-  clearTimeout(timer);
-  stream?.getTracks().forEach((track) => track.stop());
-  stream = null;
-  const video = el("camera");
-  video.srcObject = null;
+  camera?.abort();
+  camera = null;
   el("qrCanvas").width = 0;
   el("qrDialog").close();
 }
@@ -46,23 +41,10 @@ function dialog(scan) {
   el("qrDialog").showModal();
 }
 
-async function show() {
-  const run = ++generation;
+function show() {
+  if (!el("invite").value) return;
   try {
-    const { default: encode } = await import("/qr/index.js");
-    if (run !== generation || !el("invite").value) return;
-    const bits = encode(base + "#join=" + el("invite").value, "raw", { ecc: "medium", border: 4 });
-    const canvas = el("qrCanvas");
-    canvas.width = canvas.height = bits.length * 6;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "black";
-    bits.forEach((row, y) =>
-      row.forEach((dark, x) => {
-        if (dark) ctx.fillRect(x * 6, y * 6, 6, 6);
-      }),
-    );
+    drawQR(el("qrCanvas"), base + "#join=" + el("invite").value);
     dialog(false);
   } catch {
     el("warning").textContent = "Couldn’t make a QR code. Copy the link instead.";
@@ -70,65 +52,24 @@ async function show() {
 }
 
 async function scan() {
-  const run = ++generation;
   dialog(true);
-  const video = el("camera");
+  camera = new AbortController();
+  const { signal } = camera;
   try {
-    const { default: decode } = await import("/qr/decode.js");
-    if (run !== generation) return;
-    const source = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: "environment" } },
-    });
-    if (run !== generation) {
-      source.getTracks().forEach((track) => track.stop());
-      return;
-    }
-    stream = source;
-    video.srcObject = source;
-    await video.play();
-    const bitmap = document.createElement("canvas");
-    bitmap.width = bitmap.height = 640;
-    const ctx = bitmap.getContext("2d", { willReadFrequently: true });
-    function frame() {
-      if (run !== generation) return;
-      const size = Math.min(video.videoWidth, video.videoHeight);
-      if (size > 0) {
-        ctx.drawImage(
-          video,
-          (video.videoWidth - size) / 2,
-          (video.videoHeight - size) / 2,
-          size,
-          size,
-          0,
-          0,
-          640,
-          640,
-        );
-        let text;
-        try {
-          text = decode(ctx.getImageData(0, 0, 640, 640));
-        } catch {
-          /* No readable QR in this frame. */
-        }
-        if (text) {
-          const code = fromLink(text);
-          if (code) {
-            clearInvite();
-            el("code").value = code;
-            el("code").dispatchEvent(new Event("input"));
-            el("intro").textContent = "Invitation ready. Choose Join to connect.";
-            el("joinButton").focus();
-            return;
-          }
-          el("qrNote").textContent = "Scan an invitation for this app and site.";
-        }
+    await readQR(el("camera"), signal, (text) => {
+      const code = fromLink(text);
+      if (!code) {
+        el("qrNote").textContent = "Scan an invitation for this app and site.";
+        return;
       }
-      timer = setTimeout(frame, 160);
-    }
-    frame();
+      clearInvite();
+      el("code").value = code;
+      el("code").dispatchEvent(new Event("input"));
+      el("intro").textContent = "Invitation ready. Choose Join to connect.";
+      el("joinButton").focus();
+    });
   } catch {
-    if (run !== generation) return;
+    if (signal.aborted) return;
     clearInvite();
     el("warning").textContent = "Camera unavailable. Paste an invite link or code instead.";
   }
