@@ -5,6 +5,22 @@ import assert from "node:assert/strict";
 import { browserOptions, unlock } from "./access.mjs";
 
 const chrome = await chromium.launch({ channel: "chrome" });
+// Synthetic examples where the default QR mask confused the scanner.
+async function checkLayouts(page) {
+  await page.evaluate(async () => {
+    const { drawQR } = await import("/qr.js");
+    const { default: decode } = await import("/qr/decode.js");
+    const canvas = document.createElement("canvas");
+    for (const text of [
+      "chopra-verify:1:chat:host:453312387988538431089141059141907303952646329437804826382383",
+      "chopra-verify:1:share:guest:461759716064950899834022608935266541689819330137048955286461",
+    ]) {
+      drawQR(canvas, text);
+      const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      if (decode(pixels) !== text) throw Error("Unexpected safety QR payload");
+    }
+  });
+}
 const show = async (p) => {
   await p.click("#security");
   await p.click("#verifyRecipient");
@@ -65,6 +81,7 @@ try {
       p.setDefaultTimeout(12000);
       await unlock(p, app);
     }
+    if (app === "chat") await checkLayouts(a);
     const invite = await join(a, b);
     let requests = 0;
     const count = () => requests++;

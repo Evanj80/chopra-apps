@@ -2,10 +2,9 @@
 import encode from "/qr/index.js";
 import decode from "/qr/decode.js";
 
-export function drawQR(canvas, text) {
-  const bits = encode(text, "raw", { ecc: "medium", border: 4 });
+function paint(canvas, bits) {
   canvas.width = canvas.height = bits.length * 6;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "black";
@@ -14,6 +13,30 @@ export function drawQR(canvas, text) {
       if (dark) ctx.fillRect(x * 6, y * 6, 6, 6);
     }),
   );
+  return ctx;
+}
+
+export function drawQR(canvas, text) {
+  // Some valid QR layouts confuse the scanner. Try the encoder's preferred
+  // mask first, then other standard masks without changing the payload.
+  const preview = document.createElement("canvas");
+  preview.width = preview.height = 640;
+  const scaled = preview.getContext("2d", { willReadFrequently: true });
+  for (const mask of [undefined, 0, 1, 2, 3, 4, 5, 6, 7]) {
+    const ctx = paint(canvas, encode(text, "raw", { ecc: "medium", border: 4, mask }));
+    scaled.drawImage(canvas, 0, 0, 640, 640);
+    try {
+      if (
+        decode(ctx.getImageData(0, 0, canvas.width, canvas.height)) === text &&
+        decode(scaled.getImageData(0, 0, 640, 640)) === text
+      )
+        return;
+    } catch {
+      // Show only a code that our own scanner can read back exactly.
+    }
+  }
+  canvas.width = 0;
+  throw Error("Unable to render a readable QR code");
 }
 
 // An aborted request can still resolve if the permission prompt was already open.
