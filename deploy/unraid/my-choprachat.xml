@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
   <Name>choprachat</Name>
-  <Repository>ghcr.io/evanj80/chopra-apps:v0.1.0-rc.1</Repository>
+  <Repository>ghcr.io/evanj80/chopra-apps:v0.1.0-rc.2</Repository>
   <Registry>https://github.com/Evanj80/chopra-apps/pkgs/container/chopra-apps</Registry>
   <Network>proxynet</Network>
   <Privileged>false</Privileged>

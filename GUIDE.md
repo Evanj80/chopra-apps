@@ -49,7 +49,7 @@ Run `npm run test:design` to check phone and desktop layouts and capture synthet
 
 ## Where data goes
 
-The local preview binds to IPv4 loopback. It serves local assets and temporarily holds WebRTC offers, answers, room IDs and one-time signaling tokens in RAM. The two apps and lab have separate room maps. Unused rooms expire after three minutes. There is no application access log, analytics service, database, upload API or message queue. The local process prints its listening address and may report operational errors.
+The local preview binds to IPv4 loopback. It serves local assets and temporarily holds WebRTC offers, answers, room IDs and one-time signaling tokens in RAM. The two apps and lab have separate room maps. Unused rooms expire after three minutes. While waiting, the creator renews its request every 60 seconds with a fresh one-use token. Renewals never extend the original expiration. There is no application access log, analytics service, database, upload API or message queue. The local process prints its listening address and may report operational errors.
 
 Both browsers run Go WebAssembly over an ordered WebRTC data channel. Chat and Share have distinct invitation prefixes, TLS application protocols and authentication contexts bound to the app and origin. TLS protects file offers, filenames, contents, chat and receipts. The signaling service cannot see those payloads under the trusted-client assumptions below. By default the connection uses local ICE candidates without an external relay. Production can supply short-lived TURN credentials. Peers may learn each other's network addresses.
 
@@ -86,6 +86,7 @@ npm run test:large
 npm run verify:e2e
 scripts/build.sh
 npm run test:containers
+npm run test:late-join
 npm run test:containers:large
 scripts/test-turn.sh
 ```
@@ -100,7 +101,7 @@ Use `npm run test:apps` for just the two application tests. The larger test gene
 |---|---|
 | Password and QR tests | HTTPS tests rejected unauthenticated access, wrong origins and stale cookies. QR decoding, a synthetic camera, link through password entry, explicit join and reuse rejection passed. |
 | Docker tests | Two non-root, read-only app containers behind Nginx. Restart invalidated login, no backend ports published and service log output empty during local tests. |
-| Chat and Share browser tests | Passed on Chrome and Firefox. Checked the hybrid handshake, matching safety numbers, plaintext markers, download bytes, session clearing, browser storage and the four setup POSTs. |
+| Chat and Share browser tests | Passed on Chrome and Firefox. Checked the hybrid handshake, matching safety numbers, plaintext markers, download bytes, session clearing, browser storage and four setup POSTs for immediate pairing. Each additional wait window requires one more POST. |
 | Chat with attachments | Passed PNG and WebM previews, Unicode, multiline and plain-text messages, delivery acknowledgements, simultaneous transfers, cancellation and queue recovery. |
 | 1 GB boundary in Share | Chrome accepted 1,000,000,000 bytes and the independently hashed saved file matched. It rejected 1,000,000,001 bytes before publishing an offer. |
 | Application and origin isolation | Cross-app and changed-origin handshakes rejected in native Go tests. The UI also rejects a code for another app. |

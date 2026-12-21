@@ -8,6 +8,7 @@
     "test:apps": "node tests/run.mjs apps",
     "test:large": "node tests/run.mjs large",
     "test:design": "node tests/run.mjs design",
+    "test:late-join": "node tests/late-join.mjs",
     "test:containers": "node tests/run.mjs containers",
     "test:containers:large": "node tests/run.mjs containers-large"
   },

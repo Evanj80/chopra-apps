@@ -19,6 +19,7 @@ import (
 )
 
 const lifetime = 3 * time.Minute
+const waitWindow = 60 * time.Second
 
 type room struct {
 	offer       string
@@ -73,15 +74,33 @@ func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 		if r != nil && r.host != "" && data.Token == r.host {
 			r.host = ""
 			s.Unlock()
-			defer s.discard(id, r)
 			select {
+			case <-time.After(waitWindow):
+				// End each idle HTTP request well before an edge proxy timeout.
+				// Only the current waiter can continue. Keep the original expiry
+				// and any answer that arrived at the poll boundary.
+				next := token()
+				s.Lock()
+				if s.rooms[id] != r {
+					s.Unlock()
+					w.WriteHeader(410)
+					return
+				}
+				r.host = next
+				s.Unlock()
+				if err := out.Encode(map[string]string{"token": next}); err != nil {
+					s.discard(id, r)
+				}
+				return
 			case answer, ok := <-r.answer:
+				s.discard(id, r)
 				if ok {
 					out.Encode(map[string]string{"sdp": answer})
 				} else {
 					w.WriteHeader(410)
 				}
 			case <-req.Context().Done():
+				s.discard(id, r)
 			}
 			return
 		}

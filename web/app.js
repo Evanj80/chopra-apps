@@ -174,7 +174,10 @@ async function pair(host) {
       invite = "";
       show("waiting");
       state("Waiting");
-      const answer = await signal("wait", { room, token });
+      let answer = await signal("wait", { room, token });
+      while (answer.token && !ended) {
+        answer = await signal("wait", { room, token: answer.token });
+      }
       el("invite").value = "";
       show("working");
       state("Connecting");

@@ -296,7 +296,10 @@ async function pair(host) {
       };
       tick();
       countdown = setInterval(tick, 500);
-      const answer = await signal("wait", { room, token });
+      let answer = await signal("wait", { room, token });
+      while (answer.token && !ended) {
+        answer = await signal("wait", { room, token: answer.token });
+      }
       if (ended) return;
       clearInvite();
       el("invite").value = "";
