@@ -4,7 +4,7 @@ See the [cryptography overview](README.md), [deployment and rollback guide](DEPL
 
 ## Try the apps
 
-Run these commands from the repository root with Go 1.25 or newer. Run the password script only for initial setup or rotation. Restart the server after rotation.
+Run these commands from the repository root with Go 1.26.12 or newer. Run the password script only for initial setup or rotation. Restart the server after rotation.
 
 ```sh
 ./scripts/password.sh
@@ -24,7 +24,7 @@ Open [ChopraChat](http://127.0.0.1:8787/chat/) or [ChopraShare](http://127.0.0.1
 
 ### Passwords and invitations
 
-- The shared site password controls access to each app. It travels to the authentication process over HTTPS in production. Only a salted PBKDF2-HMAC-SHA256 verifier with 600,000 rounds is kept on disk. The browser gets an opaque, HttpOnly, SameSite=Strict session cookie. Production requires Secure cookies. The server expires sessions after four hours, on lock or on restart. Click the lock icon on the start screen to revoke access for this browser in that app. Ending a conversation clears the conversation and keeps the site unlocked. A connected WebRTC session is independent of later login expiry.
+- The shared site password controls access to each app. It travels to the authentication process over HTTPS in production. Only a salted PBKDF2-HMAC-SHA256 verifier with 600,000 rounds is kept on disk. The browser gets an opaque, HttpOnly, SameSite=Strict session cookie. Production requires Secure cookies. The server expires sessions after four hours, on lock, on successful replacement of a login cookie or on restart. This cancels invitations still waiting for a guest or an answer. A new login cannot use an old login’s pending tokens. Click the lock icon on the start screen to revoke access for this browser in that app. Ending a conversation clears the conversation and keeps the site unlocked. A connected WebRTC session is independent of later login expiry.
 - The one-time invitation is a separate secret. A password holder still needs that invitation to join. Someone with both before pairing can race the intended guest. Check the safety number with each other over a trusted channel before sending anything. Once paired there is no third participant slot. Neither a leaked password nor a used invitation alone provides the ephemeral traffic keys to decrypt a recorded session. Trustworthy browser code and endpoints remain essential.
 - QR encoding and decoding use the self-hosted [QR module](web/qr/README.md). Camera frames stay on the device. Only same-origin, same-app invitations are accepted. The link carries the code after [the fragment marker](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment). The browser omits this fragment from HTTP requests. The app removes it from the address bar, carries it through unlock and waits for an explicit Join. The full link may remain in messaging services, clipboard managers, history sync, camera apps or screenshots. Send it privately. Never include the reusable password in the link.
 
@@ -51,11 +51,11 @@ Run `npm run test:design` to check phone and desktop layouts and capture synthet
 
 The local preview binds to IPv4 loopback. It serves local assets and temporarily holds WebRTC offers, answers, room IDs and one-time signaling tokens in RAM. The two apps and lab have separate room maps. Unused rooms expire after three minutes. While waiting, the creator renews its request every 60 seconds with a fresh one-use token. Renewals never extend the original expiration. There is no application access log, analytics service, database, upload API or message queue. The local process prints its listening address and may report operational errors.
 
-Both browsers run Go WebAssembly over an ordered WebRTC data channel. Chat and Share have distinct invitation prefixes, TLS application protocols and authentication contexts bound to the app and origin. TLS protects file offers, filenames, contents, chat and receipts. The signaling service cannot see those payloads under the trusted-client assumptions below. By default the connection uses local ICE candidates without an external relay. Production can supply short-lived TURN credentials. Peers may learn each other's network addresses.
+Both browsers run Go WebAssembly over an ordered WebRTC data channel. Chat and Share have distinct invitation prefixes, TLS application protocols and authentication contexts bound to the app and origin. TLS protects file offers, filenames, contents, chat and receipts. The signaling service cannot see those payloads under the trusted-client assumptions below. By default the connection uses local ICE candidates without an external relay. An optional STUN server sees address discovery requests. It does not carry the session payload. Production can supply short-lived TURN credentials. Peers may learn each other's network addresses.
 
 ## File limits and previews
 
-- The maximum is **1 GB per file**, measured as 1,000,000,000 bytes. Files stream in 32 KiB chunks with a maximum of eight unacknowledged chunks per direction. The receiver checks the announced size, ordered offsets and final SHA-256 digest. The sender requires an encrypted matching receipt.
+- The maximum is **1 GB per file**, measured as 1,000,000,000 bytes. Files stream in 32 KiB chunks with a maximum of eight unacknowledged chunks per direction. The receiver checks the announced size, ordered offsets and final SHA-256 digest. The sender requires an encrypted matching receipt. The apps remove directional overrides and unsafe path characters from names and keep the final suffix when shortening a name. Media previews require a matching file header. A checksum and a recognized header do not detect malicious content.
 - Above 64 MiB, browsers with a supported file picker offer **Accept & save**. The recipient chooses a destination first. The browser stages writes and the app closes the writable file after verification. Declining or canceling stops the transfer. A newly created empty placeholder can remain if the transfer fails.
 - Other transfers are held as browser-managed blobs until removal or disconnection. Up to 1 GB of unsaved browser-buffered files can be held at once. Browsers may use temporary disk space. Low-memory devices may fail below this limit. **Download** saves a recipient-controlled copy. **Remove** clears an item from the local view and releases its object URL.
 - Chat previews supported PNG, JPEG, GIF, WebP, MP4, WebM and MOV attachments up to 64 MiB after transfer verification. Decoding depends on the browser. Other formats are download-only. Integrity verification does not certify that a file is safe to open.
@@ -68,7 +68,7 @@ The test stops its own server before generating fresh messages, checks delivery 
 
 ## Reproduce the verification
 
-The server and encryption module use only the Go standard library and the Go toolchain's own WebAssembly helper. The module targets Go 1.25 or later and suggests 1.25.9, the toolchain used for local tests. The script builds the local server and browser module into the ignored .build directory. Rebuild after Go edits. Refresh both pages after browser source edits.
+The server and encryption module use only the Go standard library and the Go toolchain's own WebAssembly helper. The module requires Go 1.26.12 or newer so the local build uses at least the patch level of the pinned Docker build. The script builds the local server and browser module into the ignored .build directory. Rebuild after Go edits. Refresh both pages after browser source edits.
 
 On a fresh machine the browser tests require Node 20+, Google Chrome and the test dependencies below. Docker tests also require Docker Compose, OpenSSL 3 and curl. Playwright is test-only.
 

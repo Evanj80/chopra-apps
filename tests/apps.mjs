@@ -146,6 +146,24 @@ async function test(app) {
       app,
       "hybrid TLS, accept, exact binary and empty downloads, no sampled plaintext",
     );
+    // Keep the suffix visible after truncation, neutralize directional controls
+    // and decline to preview data that does not match its advertised media type.
+    await a.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(["plain bytes"], "長".repeat(100) + "\u202e-not-photo.png"));
+      const picker = document.querySelector("#picker");
+      picker.files = dt.files;
+      picker.dispatchEvent(new Event("change"));
+    });
+    const row = b.locator(".transfer").filter({ hasText: "not-photo.png" });
+    await row.waitFor();
+    const safeName = await row.locator("strong").textContent();
+    assert(safeName.endsWith("_-not-photo.png") && Buffer.byteLength(safeName) <= 240);
+    await accept(b);
+    await row.getByRole("link").waitFor();
+    assert.equal(await row.locator(".preview img, .preview video").count(), 0);
+    assert.equal(await row.getByRole("link").getAttribute("download"), safeName);
+    console.log("PASS safe file names and no media preview for mislabeled bytes");
     await select(a, "declined.txt", payload);
     await b.getByRole("button", { name: "Decline" }).click();
     await visible(a, ".transfer", "Declined");

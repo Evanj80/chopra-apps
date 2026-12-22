@@ -56,7 +56,7 @@ func TestAccess(t *testing.T) {
 		t.Fatal("restart isolation")
 	}
 	s.access.mu.Lock()
-	s.access.sessions[cookie.Value] = time.Now().Add(-time.Second)
+	s.access.sessions[cookie.Value].expires = time.Now().Add(-time.Second)
 	s.access.mu.Unlock()
 	if s.access.valid(r) || call(origin, "/chat/take", origin, cookie).Code != 401 {
 		t.Fatal("expired session")

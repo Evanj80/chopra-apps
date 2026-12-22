@@ -20,6 +20,26 @@ try {
       });
     });
     await unlock(a, app);
+    // Model a delayed permission grant when a tab is backgrounded mid-scan.
+    await a.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = () =>
+        new Promise((resolve) => {
+          window.grant = () => {
+            const stream = document.createElement("canvas").captureStream();
+            window.delayedTrack = stream.getVideoTracks()[0];
+            resolve(stream);
+          };
+        });
+    });
+    await a.click("#scanQR");
+    await a.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.hidden;
+      window.grant();
+    });
+    await a.waitForFunction(() => window.delayedTrack.readyState === "ended");
+    assert(await a.locator("#qrDialog").isHidden());
     await a.click("#create");
     await a.locator("#invite").waitFor();
     const code = await a.inputValue("#invite");

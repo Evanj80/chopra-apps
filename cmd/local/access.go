@@ -68,41 +68,67 @@ func (b *bucket) allow(now time.Time, burst int, period time.Duration) bool {
 	return true
 }
 
+// A login is also a handle for canceling pending invitations. Rooms never need
+// to store the cookie. Established WebRTC streams have no dependency on it.
+type login struct {
+	expires time.Time
+	timer   *time.Timer
+}
+
 type access struct {
 	v          *verifier
 	name       string
 	secure     bool
 	login, api bucket
 	mu         sync.Mutex
-	sessions   map[string]time.Time
+	sessions   map[string]*login
+	onRevoke   func(*login)
 }
 
 func newAccess(v *verifier, name string, secure bool) *access {
 	if secure {
 		name = "__Host-" + name
 	}
-	return &access{v: v, name: name, secure: secure, sessions: make(map[string]time.Time)}
+	return &access{v: v, name: name, secure: secure, sessions: make(map[string]*login)}
 }
 
 func (a *access) cookie(value string, age int) *http.Cookie {
 	return &http.Cookie{Name: a.name, Value: value, Path: "/", HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode, MaxAge: age}
 }
 
-func (a *access) valid(r *http.Request) bool {
+func (a *access) current(r *http.Request) *login {
 	c, err := r.Cookie(a.name)
 	if err != nil || len(c.Value) != 32 {
-		return false
+		return nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return time.Now().Before(a.sessions[c.Value])
+	l := a.sessions[c.Value]
+	if l == nil || !time.Now().Before(l.expires) {
+		return nil
+	}
+	return l
+}
+
+func (a *access) valid(r *http.Request) bool { return a.current(r) != nil }
+
+func (a *access) revoke(key string) {
+	a.mu.Lock()
+	l := a.sessions[key]
+	delete(a.sessions, key)
+	a.mu.Unlock()
+	// Never acquire the room lock while holding the login lock.
+	if l != nil {
+		l.timer.Stop()
+		if a.onRevoke != nil {
+			a.onRevoke(l)
+		}
+	}
 }
 
 func (a *access) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(a.name); err == nil {
-		a.mu.Lock()
-		delete(a.sessions, c.Value)
-		a.mu.Unlock()
+		a.revoke(c.Value)
 	}
 	http.SetCookie(w, a.cookie("", -1))
 	w.WriteHeader(http.StatusNoContent)
@@ -123,6 +149,10 @@ func (a *access) unlock(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	// Invalidate an old cookie only after checking the new password.
+	if c, err := r.Cookie(a.name); err == nil {
+		a.revoke(c.Value)
+	}
 	key := token()
 	a.mu.Lock()
 	if len(a.sessions) >= 256 {
@@ -130,9 +160,10 @@ func (a *access) unlock(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
-	a.sessions[key] = time.Now().Add(loginLifetime)
+	l := &login{expires: time.Now().Add(loginLifetime)}
+	a.sessions[key] = l
+	l.timer = time.AfterFunc(loginLifetime, func() { a.revoke(key) })
 	a.mu.Unlock()
-	time.AfterFunc(loginLifetime, func() { a.mu.Lock(); delete(a.sessions, key); a.mu.Unlock() })
 	// No Expires / Max-Age attribute. A closed browser need not retain the cookie.
 	http.SetCookie(w, a.cookie(key, 0))
 	w.WriteHeader(http.StatusNoContent)

@@ -16,6 +16,8 @@ try {
       assert.equal(headers["strict-transport-security"], "max-age=86400");
       assert.equal(headers["permissions-policy"], "camera=(self), microphone=(), geolocation=()");
       assert.equal(headers["cache-control"], "no-store");
+      assert.equal(headers["cross-origin-resource-policy"], "same-origin");
+      assert.equal(headers["cross-origin-opener-policy"], "same-origin");
     }
     const post = (path, data = {}, from = base) =>
       http.post(base + "/" + app + "/" + path, { data, headers: { Origin: from } });
@@ -58,6 +60,9 @@ try {
       origin(other),
     );
     assert.equal((await post("take", {}, origin(other))).status(), 403);
+    for (const headers of [{ Origin: origin(other) }, { "Sec-Fetch-Site": "same-site" }]) {
+      assert.equal((await http.get(base + "/" + app + "/settings", { headers })).status(), 403);
+    }
     await page.click("#lockApp");
     await page.locator("input[type=password]").waitFor();
     const replay = await http.get(base + "/shell.js", {

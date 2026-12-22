@@ -248,6 +248,8 @@
                 placeholder="Message"
                 aria-label="Message"
                 maxlength="2000"
+                autocorrect="off"
+                autocapitalize="off"
                 autocomplete="off"
                 spellcheck="false"
               ></textarea>
@@ -292,12 +294,12 @@
       <h3>Stay connected</h3>
       <p>
         Keep both tabs open. Messages and files travel between browsers with hybrid post-quantum
-        encryption. Your peer may see your network address. Some networks require a relay.
+        encryption. Your peer and any configured STUN service may see your network address.
       </p>
       <h3>Save files before leaving</h3>
       <p>
         Both views clear when the session ends. Downloads, clipboard copies and temporary browser
-        files may remain.
+        files may remain. A matching file checksum confirms delivery. Only open files you trust.
       </p>
     </dialog>
     <dialog id="securityPanel" aria-labelledby="securityTitle">

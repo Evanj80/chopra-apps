@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
   <Name>choprachat</Name>
-  <Repository>ghcr.io/evanj80/chopra-apps:v0.1.0-rc.3</Repository>
+  <Repository>ghcr.io/evanj80/chopra-apps:v0.1.0-rc.5</Repository>
   <Registry>https://github.com/Evanj80/chopra-apps/pkgs/container/chopra-apps</Registry>
   <Network>proxynet</Network>
   <Privileged>false</Privileged>
   <Project>https://github.com/Evanj80/chopra-apps</Project>
   <Overview>ChopraChat authentication and ephemeral signaling. SWAG serves the signed-in browser app. No host ports or session storage.</Overview>
   <WebUI>https://chat.evanchopra.com/chat/</WebUI>
-  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 --memory=96m</ExtraParams>
+  <ExtraParams>--log-driver=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 --memory=96m</ExtraParams>
   <Config Name="Mode" Target="APP_MODE" Default="chat" Mode="" Description="Expose only ChopraChat" Type="Variable" Display="always" Required="true" Mask="false">chat</Config>
   <Config Name="Public origin" Target="PUBLIC_ORIGIN" Default="https://chat.evanchopra.com" Mode="" Description="Exact HTTPS origin without a trailing slash" Type="Variable" Display="always" Required="true" Mask="false">https://chat.evanchopra.com</Config>
   <Config Name="Other app origin" Target="OTHER_ORIGIN" Default="https://share.evanchopra.com" Mode="" Description="App switcher destination" Type="Variable" Display="advanced" Required="true" Mask="false">https://share.evanchopra.com</Config>

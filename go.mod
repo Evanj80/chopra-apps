@@ -1,5 +1,3 @@
 module localproof
 
-go 1.25.0
-
-toolchain go1.25.9
+go 1.26.12

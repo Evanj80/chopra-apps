@@ -12,11 +12,26 @@ const size = (n) =>
       : n < 1e9
         ? (n / 1e6).toFixed(1) + " MB"
         : "1 GB";
-const safe = (name) =>
-  name
-    .replace(/[\x00-\x1f\x7f/\\:\u202a-\u202e\u2066-\u2069]/g, "_")
-    .replace(/^\.+/, "_")
-    .slice(0, 240) || "file";
+// Keep the extension visible even for long names. Remove path separators,
+// control characters and directional overrides before display or saving.
+function safe(name) {
+  const clean = name
+    .normalize("NFC")
+    .replace(
+      /[\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u206f\ufeff/\\:*?"<>|]/gu,
+      "_",
+    )
+    .trim()
+    .replace(/^\.+|[ .]+$/g, "_");
+  if (!clean) return "file";
+  const bytes = new TextEncoder();
+  if (bytes.encode(clean).length <= 240) return clean;
+  const chars = Array.from(clean);
+  let length = 3,
+    i = chars.length;
+  while (i > 0 && (length += bytes.encode(chars[i - 1]).length) <= 240) i--;
+  return "…" + chars.slice(i).join("");
+}
 const types = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -27,6 +42,28 @@ const types = {
   webm: "video/webm",
   mov: "video/quicktime",
 };
+// An extension alone must not send arbitrary bytes to an image/video decoder.
+// This is a preview filter only. A recognizable header does not prove safety.
+function matchesMediaHeader(mime, b) {
+  const at = (i, text) => String.fromCharCode(...b.subarray(i, i + text.length)) === text;
+  switch (mime) {
+    case "image/png":
+      return at(0, "\x89PNG\r\n\x1a\n");
+    case "image/jpeg":
+      return at(0, "\xff\xd8\xff");
+    case "image/gif":
+      return at(0, "GIF87a") || at(0, "GIF89a");
+    case "image/webp":
+      return at(0, "RIFF") && at(8, "WEBP");
+    case "video/webm":
+      return at(0, "\x1a\x45\xdf\xa3");
+    case "video/quicktime":
+    case "video/mp4":
+      return at(4, "ftyp");
+    default:
+      return false;
+  }
+}
 export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump }) {
   const picker = el("picker"),
     board = el("room");
@@ -94,12 +131,16 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
   }
   function dispose(f) {
     clearTimeout(f.timer);
-    if (f.url) {
-      URL.revokeObjectURL(f.url);
+    const media = f.node.querySelector(".preview img, .preview video");
+    if (media) {
+      media.onload = media.onloadedmetadata = media.onerror = null;
+      media.removeAttribute("src");
+      if (media.tagName === "VIDEO") media.load();
     }
+    if (f.url) URL.revokeObjectURL(f.url);
     if (f.reserved) retained -= f.total;
     if (f.writer) f.writer.abort().catch(() => {});
-    f.writer = f.file = f.pieces = f.batch = null;
+    f.writer = f.header = f.file = f.pieces = f.batch = null;
     f.actions.replaceChildren();
     f.node.remove();
     rows.delete(f);
@@ -108,9 +149,10 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
   function finished(f, text) {
     clearTimeout(f.timer);
     f.progress.hidden = true;
-    f.file = f.pieces = f.batch = null;
+    f.header = f.file = f.pieces = f.batch = null;
     f.actions.replaceChildren();
-    f.meta.textContent = size(f.total) + " · " + text.replace("SHA-256 verified", "Verified");
+    f.meta.textContent =
+      size(f.total) + " · " + text.replace("SHA-256 verified", "Checksum matched");
     f.meta.title = text;
     f.finished = true;
     if (!closed) button(f, "Remove", () => dispose(f));
@@ -196,7 +238,8 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
         header.setUint32(0, f.id);
         header.setUint32(4, offset);
         frame.set(part, 8);
-        hash(0, "update", part);
+        if (!offset) f.header = part.slice(0, 12);
+        if (!hash(0, "update", part)) return;
         f.position += part.length;
         if (!send("file", frame)) return;
       }
@@ -220,8 +263,10 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
       let writer;
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: f.name });
+        if (closed || rx !== f) return;
         writer = await handle.createWritable();
       } catch (e) {
+        if (closed || rx !== f) return;
         f.busy = false;
         if (e.name !== "AbortError")
           notice("Could not open that destination. Choose another file location.");
@@ -278,11 +323,12 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
     button(f, "Decline", () => cancel(f, "Declined"));
   }
   function mediaType(name) {
+    if (!name.includes(".")) return null;
     const ext = name.split(".").pop().toLowerCase();
     return Object.hasOwn(types, ext) ? types[ext] : null;
   }
   function ready(f) {
-    const mime = mediaType(f.name);
+    const mime = previewType(f);
     const blob = new Blob(f.pieces, { type: mime || "application/octet-stream" });
     f.url = URL.createObjectURL(blob);
     finished(f, "Received · SHA-256 verified");
@@ -295,6 +341,10 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
     a.className = "primary";
     f.actions.prepend(a);
     preview(f, mime);
+  }
+  function previewType(f) {
+    const mime = mediaType(f.name);
+    return mime && f.header && matchesMediaHeader(mime, f.header) ? mime : null;
   }
   function preview(f, mime) {
     if (chat && mime && f.total <= DIRECT) {
@@ -329,7 +379,8 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
         part = m.subarray(8);
       if (!f.started || offset !== f.position || part.length !== Math.min(CHUNK, f.total - offset))
         return invalid();
-      hash(1, "update", part);
+      if (!offset) f.header = part.slice(0, 12);
+      if (!hash(1, "update", part)) return;
       if (f.writer) {
         try {
           await f.writer.write(part);
@@ -396,6 +447,8 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
       case "ack":
         if (
           !f.started ||
+          f.sentEnd ||
+          f.acked >= f.total ||
           !Number.isSafeInteger(m.at) ||
           m.at !== Math.min(f.total, f.acked + CHUNK) ||
           m.at > f.position
@@ -408,7 +461,7 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
         break;
       case "verified":
         if (!f.sentEnd || m.digest !== f.digest) return invalid();
-        preview(f, mediaType(f.name));
+        preview(f, previewType(f));
         finished(f, "Delivered · SHA-256 verified");
         tx = null;
         offerNext();

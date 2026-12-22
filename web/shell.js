@@ -105,7 +105,10 @@ function stop(reason, completed = false, title = "Session ended") {
   clearTimeout(noticeTimer);
   clearTimeout(recoveryTimer);
   abort.abort();
-  pc?.close();
+  if (pc) {
+    pc.onconnectionstatechange = pc.ondatachannel = null;
+    pc.close();
+  }
   queueMicrotask(() => window.proofAPI?.("close"));
   files?.clear();
   chatUI?.clear();
@@ -217,8 +220,16 @@ async function signal(path, data) {
       }
     : {};
   try {
-    const response = await fetch("./" + path, { ...request, signal: abort.signal });
-    if (response.ok) return await response.json();
+    const response = await fetch("./" + path, {
+      ...request,
+      signal: abort.signal,
+      redirect: "error",
+    });
+    if (response.ok) {
+      const result = await response.json();
+      if (ended) throw new Error("Canceled");
+      return result;
+    }
     if (response.status === 401) {
       el("restart").textContent = "Unlock again";
       fail("Sign-in expired", "Unlock the app again and use a new invite.");
@@ -242,6 +253,7 @@ async function signal(path, data) {
       );
     }
   } catch {
+    if (ended) throw new Error("Canceled");
     if (navigator.onLine === false)
       fail("You’re offline", "Reconnect to the internet and start again.");
     else
@@ -409,6 +421,7 @@ function connecting() {
   timer = setTimeout(timedOut, settings.iceServers.length ? 35000 : 25000);
 }
 async function pair(host) {
+  if (ended || el("start").hidden) return;
   const field = el("code");
   const warning = (msg) => {
     field.setAttribute("aria-invalid", "true");
@@ -431,6 +444,7 @@ async function pair(host) {
       return fail("Browser unsupported", "Open the app in a current browser with WebRTC enabled.");
     // Only TURN credentials expire. STUN discovery needs no extra server request.
     if (hasRelay()) settings = await signal("settings");
+    if (ended) return;
     pc = new RTCPeerConnection({ iceServers: settings.iceServers, iceTransportPolicy: "all" });
     pc.ondatachannel = (e) => attach(e.channel);
     pc.onconnectionstatechange = () => {
@@ -542,6 +556,7 @@ el("lockApp").onclick = async () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
+      redirect: "error",
     });
     if (response.status !== 204) throw new Error();
     location.reload();
@@ -560,7 +575,7 @@ async function init() {
   }
   const go = new Go();
   const { instance } = await WebAssembly.instantiateStreaming(
-    fetch("/proof.wasm"),
+    fetch("/proof.wasm", { redirect: "error", signal: abort.signal }),
     go.importObject,
   );
   go.run(instance).then(

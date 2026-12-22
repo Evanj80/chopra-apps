@@ -78,6 +78,9 @@ async function scan() {
 export function setupInvites() {
   el("qrClose").onclick = clearInvite;
   el("qrDialog").oncancel = clearInvite;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && camera) clearInvite();
+  });
   el("showQR").onclick = show;
   el("scanQR").onclick = scan;
   const url = () => base + "#join=" + el("invite").value;

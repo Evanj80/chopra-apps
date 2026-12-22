@@ -11,3 +11,9 @@ secrets/
 *.pem
 *.p12
 *.pfx
+
+# Password verifiers and private deployment output outside secrets/.
+*.hash
+*.hash.*
+*.p8
+*.jks

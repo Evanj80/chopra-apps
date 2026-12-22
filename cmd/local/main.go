@@ -22,14 +22,19 @@ const lifetime = 3 * time.Minute
 const waitWindow = 60 * time.Second
 
 type room struct {
-	offer       string
-	host, guest string
-	taken       bool
-	answer      chan string
+	offer           string
+	host, guest     string
+	taken           bool
+	answer          chan struct{}
+	reply           string
+	creator, joiner *login
+	expires         time.Time
+	timer           *time.Timer
 }
 type server struct {
 	sync.Mutex
 	rooms map[string]*room
+	auth  *access
 }
 
 func token() string {
@@ -40,14 +45,47 @@ func token() string {
 
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]{22}$")
 
+// All room fields except the notification channel are protected by the server lock.
+func (s *server) removeLocked(id string, r *room) {
+	delete(s.rooms, id)
+	r.timer.Stop()
+	r.offer, r.reply, r.host, r.guest = "", "", "", ""
+	close(r.answer)
+}
+
+func (s *server) revoke(l *login) {
+	s.Lock()
+	defer s.Unlock()
+	for id, r := range s.rooms {
+		if r.creator == l || r.joiner == l {
+			s.removeLocked(id, r)
+		}
+	}
+}
+
 func (s *server) discard(id string, r *room) {
 	s.Lock()
 	defer s.Unlock()
 	if s.rooms[id] == r {
-		delete(s.rooms, id)
-		close(r.answer)
+		s.removeLocked(id, r)
 	}
 }
+
+// Enforce expiry even if the cleanup timer has not been scheduled yet.
+func (s *server) activeLocked(id string) *room {
+	r := s.rooms[id]
+	if r == nil {
+		return nil
+	}
+	now := time.Now()
+	if !now.Before(r.expires) || (r.creator != nil && !now.Before(r.creator.expires)) ||
+		(r.joiner != nil && !now.Before(r.joiner.expires)) {
+		s.removeLocked(id, r)
+		return nil
+	}
+	return r
+}
+
 func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 	var data struct{ Room, Token, SDP string }
 	if !decode(w, req, &data, 64<<10) || !validID.MatchString(data.Room) {
@@ -58,20 +96,32 @@ func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 	out := json.NewEncoder(w)
 	id := data.Room
 	s.Lock()
-	r := s.rooms[id]
+	// Recheck after reading the body, serialized with pending-room revocation.
+	var user *login
+	if s.auth != nil {
+		user = s.auth.current(req)
+		if user == nil {
+			s.Unlock()
+			w.WriteHeader(401)
+			return
+		}
+	}
+	r := s.activeLocked(id)
 	switch req.URL.Path {
 	case "/publish":
 		if r == nil && len(s.rooms) < 32 && strings.HasPrefix(data.SDP, "v=0") {
 			key := token()
-			r = &room{offer: data.SDP, host: key, answer: make(chan string, 1)}
+			r = &room{offer: data.SDP, host: key, creator: user, expires: time.Now().Add(lifetime), answer: make(chan struct{}, 1)}
 			s.rooms[id] = r
+			r.timer = time.AfterFunc(lifetime, func() { s.discard(id, r) })
 			s.Unlock()
-			time.AfterFunc(lifetime, func() { s.discard(id, r) })
-			out.Encode(map[string]string{"token": key})
+			if err := out.Encode(map[string]string{"token": key}); err != nil {
+				s.discard(id, r)
+			}
 			return
 		}
 	case "/wait":
-		if r != nil && r.host != "" && data.Token == r.host {
+		if r != nil && r.creator == user && r.host != "" && data.Token == r.host {
 			r.host = ""
 			s.Unlock()
 			select {
@@ -81,7 +131,7 @@ func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 				// and any answer that arrived at the poll boundary.
 				next := token()
 				s.Lock()
-				if s.rooms[id] != r {
+				if s.activeLocked(id) != r {
 					s.Unlock()
 					w.WriteHeader(410)
 					return
@@ -92,13 +142,17 @@ func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 					s.discard(id, r)
 				}
 				return
-			case answer, ok := <-r.answer:
-				s.discard(id, r)
-				if ok {
-					out.Encode(map[string]string{"sdp": answer})
-				} else {
+			case <-r.answer:
+				s.Lock()
+				if s.activeLocked(id) != r {
+					s.Unlock()
 					w.WriteHeader(410)
+					return
 				}
+				answer := r.reply
+				s.removeLocked(id, r)
+				s.Unlock()
+				out.Encode(map[string]string{"sdp": answer})
 			case <-req.Context().Done():
 				s.discard(id, r)
 			}
@@ -108,15 +162,19 @@ func (s *server) signal(w http.ResponseWriter, req *http.Request) {
 		if r != nil && !r.taken {
 			key, offer := token(), r.offer
 			r.taken = true
+			r.joiner = user
 			r.guest = key
 			r.offer = ""
 			s.Unlock()
-			out.Encode(map[string]string{"token": key, "sdp": offer})
+			if err := out.Encode(map[string]string{"token": key, "sdp": offer}); err != nil {
+				s.discard(id, r)
+			}
 			return
 		}
 	case "/answer":
-		if r != nil && r.guest != "" && r.guest == data.Token && strings.HasPrefix(data.SDP, "v=0") {
-			r.answer <- data.SDP
+		if r != nil && r.joiner == user && r.guest != "" && r.guest == data.Token && strings.HasPrefix(data.SDP, "v=0") {
+			r.reply = data.SDP
+			r.answer <- struct{}{}
 			r.guest = ""
 			s.Unlock()
 			out.Encode(struct{}{})
@@ -150,6 +208,15 @@ func (s *site) endpoint(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if path == "settings" && r.Method == "GET" {
+		// Do not expose settings to sibling sites sharing the parent's cookie site.
+		if from := r.Header.Get("Origin"); from != "" && from != s.origin {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if !s.access.valid(r) {
 			w.WriteHeader(401)
 			return
@@ -195,11 +262,16 @@ type service struct {
 }
 
 func newSite(app, origin, other string, v *verifier, ice *iceConfig) *site {
-	return &site{origin: origin, other: other, app: app, access: newAccess(v, "chopra-"+app, strings.HasPrefix(origin, "https://")), ice: ice, rooms: server{rooms: make(map[string]*room)}}
+	s := &site{origin: origin, other: other, app: app, access: newAccess(v, "chopra-"+app, strings.HasPrefix(origin, "https://")), ice: ice, rooms: server{rooms: make(map[string]*room)}}
+	s.rooms.auth = s.access
+	s.access.onRevoke = s.rooms.revoke
+	return s
 }
 
 func (h *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -345,5 +417,5 @@ func main() {
 	default:
 		log.Fatal("invalid mode")
 	}
-	log.Fatal((&http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0), ReadTimeout: 10 * time.Second, WriteTimeout: lifetime + 10*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}).Serve(ln))
+	log.Fatal((&http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: waitWindow + 20*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}).Serve(ln))
 }

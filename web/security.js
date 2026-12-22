@@ -183,6 +183,7 @@ export function setupSecurity(el, app, end) {
       feedback();
       el("verifyRecipient").onclick = null;
       el("safetyCanvas").width = 0;
+      el("networkPath").textContent = "Unknown";
       for (const id of ["tlsVersion", "keyExchange", "groupID", "cipher", "fingerprint"])
         el(id).replaceChildren();
     },
