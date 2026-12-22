@@ -136,7 +136,7 @@ func decode(w http.ResponseWriter, r *http.Request, data any, limit int64) bool 
 type site struct {
 	origin, other, app string
 	access             *access
-	relay              *relay
+	ice                *iceConfig
 	rooms              server
 }
 
@@ -158,7 +158,7 @@ func (s *site) endpoint(w http.ResponseWriter, r *http.Request, path string) {
 			w.WriteHeader(429)
 			return
 		}
-		json.NewEncoder(w).Encode(s.relay.settings(s.other))
+		json.NewEncoder(w).Encode(s.ice.settings(s.other))
 		return
 	}
 	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Origin") != s.origin {
@@ -194,8 +194,8 @@ type service struct {
 	lab   *server
 }
 
-func newSite(app, origin, other string, v *verifier, relay *relay) *site {
-	return &site{origin: origin, other: other, app: app, access: newAccess(v, "chopra-"+app, strings.HasPrefix(origin, "https://")), relay: relay, rooms: server{rooms: make(map[string]*room)}}
+func newSite(app, origin, other string, v *verifier, ice *iceConfig) *site {
+	return &site{origin: origin, other: other, app: app, access: newAccess(v, "chopra-"+app, strings.HasPrefix(origin, "https://")), ice: ice, rooms: server{rooms: make(map[string]*room)}}
 }
 
 func (h *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -310,9 +310,14 @@ func main() {
 			log.Fatal(err)
 		}
 		h.host = ln.Addr().String()
+		// Preview supports optional STUN discovery only. No relay credentials.
+		direct, err := readICEConfig("", "")
+		if err != nil {
+			log.Fatal(err)
+		}
 		h.local = true
 		for _, app := range []string{"chat", "share"} {
-			h.sites[app] = newSite(app, "http://"+h.host, "", v, nil)
+			h.sites[app] = newSite(app, "http://"+h.host, "", v, direct)
 		}
 		if os.Getenv("ENABLE_TEST_LAB") == "1" {
 			h.lab = &server{rooms: make(map[string]*room)}
@@ -328,11 +333,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		relay, err := readRelay(os.Getenv("TURN_URLS"), "/run/secrets/turn.key")
+		ice, err := readICEConfig(os.Getenv("TURN_URLS"), "/run/secrets/turn.key")
 		if err != nil {
 			log.Fatal(err)
 		}
-		h.sites[app] = newSite(app, origin, other, v, relay)
+		h.sites[app] = newSite(app, origin, other, v, ice)
 		ln, err = net.Listen("tcp4", ":8080")
 		if err != nil {
 			log.Fatal(err)

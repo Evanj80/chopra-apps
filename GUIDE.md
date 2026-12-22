@@ -20,7 +20,7 @@ Open [ChopraChat](http://127.0.0.1:8787/chat/) or [ChopraShare](http://127.0.0.1
 3. Tap the title at the top, choose **Verify recipient** and compare safety numbers before sharing. Keep both tabs open.
 4. Chat supports plain text, emoji, local timestamps, multiline input, delivery receipts and attachments. On desktop, press Enter to send or Shift+Enter for a new line. A receipt confirms arrival in the other browser. It says nothing about whether the person read it. Click or tap a message to see its timestamp. The latest 500 text messages stay available during the session.
 5. In either app, select, paste or drop files. The recipient reviews the name and size and accepts or declines each offer. You can queue several files, transfer in both directions and cancel an active transfer. Save anything you want to keep before ending the session.
-6. **End session** clears both views when the peer disconnects. Refreshing or leaving also closes the connection. No reconnect, offline mailbox or account is available.
+6. **End session** clears both views when the peer disconnects. Refreshing or leaving also closes the connection. A temporary WebRTC interruption gets up to 15 seconds to recover while the data channel stays open. A closed session cannot be resumed. There is no offline mailbox or account.
 
 ### Passwords and invitations
 

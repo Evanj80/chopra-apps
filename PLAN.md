@@ -4,7 +4,7 @@ Design proposal · Updated December 17, 2026 · No deployment or server changes
 
 ## Local application build · December 17, 2026
 
-[ChopraChat and ChopraShare](README.md) are available at separate local paths. Both use the same encrypted attachment protocol and support files up to 1 GB. Chat now includes photos, videos and file attachments. Pairing uses a pasteable one-time code. App and origin binding are implemented. The current server has no public ingress, STUN or TURN. The [deployment guide](DEPLOYMENT.md) supersedes the original release proposal.
+[ChopraChat and ChopraShare](README.md) are available at separate local paths. Both use the same encrypted attachment protocol and support files up to 1 GB. Chat now includes photos, videos and file attachments. Pairing uses a pasteable one-time code. App and origin binding are implemented. STUN discovery is optional. The direct-only deployment leaves TURN disabled. The [deployment guide](DEPLOYMENT.md) supersedes the original release proposal.
 
 ## Local validation · December 17, 2026
 
@@ -51,7 +51,7 @@ Build small purpose-specific interfaces. Reuse a reviewed cryptographic implemen
 ## Data retention
 
 - Servers hold only transient routing and abuse-control state in RAM. No database, uploaded files, message history, code secrets, analytics, tracking pixels or session recording. Expire waiting rooms, bound pending connections and message sizes, rate-limit attempts in memory, and restrict signaling to its own Origin and schema.
-- Use only the temporary access cookie for login. No localStorage, IndexedDB, service worker or app-generated history. Use no-store and no-referrer. Release keys and handles on end, page hide and disconnect. Browser memory, clipboard history, screenshots, temporary files and deliberate downloads are outside the app's control.
+- Use only the temporary access cookie for login. No localStorage, IndexedDB, service worker or app-generated history. Use no-store and no-referrer. Release keys and handles on end, page hide and permanent disconnect. A temporary network interruption may recover within 15 seconds while the channel stays open. Browser memory, clipboard history, screenshots, temporary files and deliberate downloads are outside the app's control.
 - Disable access logging for these virtual hosts only. Review inherited error logging, SWAG security tooling, Docker logging drivers, TURN, syslog, crash reporting, swap, CDN and router retention. Prevent secrets from entering logs even on malformed input. Preserve other services' security controls. Test with synthetic markers and inspect metadata separately. Describe only verified retention behavior publicly.
 
 ## Release plan

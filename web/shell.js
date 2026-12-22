@@ -21,6 +21,7 @@ let ended = false,
   countdown,
   chatUI,
   files,
+  recoveryTimer,
   noticeTimer;
 document.title = appName;
 document.querySelector('link[rel="icon"]').href = appIcon;
@@ -54,6 +55,12 @@ for (const icon of document.querySelectorAll("#hero, #empty img, .roomBrand img"
 el("roomName").textContent = label;
 el("create").querySelector("span").textContent = chat ? "Start a chat" : "Start sharing";
 el("newTab").href = el("restart").href = location.pathname;
+// A theme fragment alone would navigate within the already closed session.
+el("restart").onclick = (event) => {
+  event.preventDefault();
+  history.replaceState(null, "", el("restart").href);
+  location.reload();
+};
 applyTheme();
 if (!chat)
   el("leave-note").textContent =
@@ -86,13 +93,17 @@ function notice(message) {
   el("notice").textContent = message;
   noticeTimer = setTimeout(() => (el("notice").textContent = ""), 7000);
 }
-function stop(reason, completed = false) {
+function fail(title, detail) {
+  stop(detail, false, title);
+}
+function stop(reason, completed = false, title = "Session ended") {
   if (ended) return;
   ended = true;
   live = false;
   clearInterval(countdown);
   clearTimeout(timer);
   clearTimeout(noticeTimer);
+  clearTimeout(recoveryTimer);
   abort.abort();
   pc?.close();
   queueMicrotask(() => window.proofAPI?.("close"));
@@ -109,7 +120,7 @@ function stop(reason, completed = false) {
   el("finishMark")
     .querySelector("use")
     .setAttribute("href", completed ? "#check" : "#x");
-  view("done", "Session ended", reason);
+  view("done", title, reason);
   el("latest").hidden = true;
 }
 window.addEventListener("pagehide", () => stop("This session is no longer active."));
@@ -168,7 +179,15 @@ window.proofWire = (bytes) => {
 window.proofEvent = (kind, args) => {
   if (ended) return;
   try {
-    if (kind === "failed") return stop(args[0]);
+    if (kind === "failed") {
+      if (args[0] === "Pairing code mismatch." || args[0] === "Certificate pin mismatch.")
+        return fail(
+          "Identity check failed",
+          "Don’t reuse this invite. Verify who sent it through another channel before trying again.",
+        );
+      if (!live) return encryptionFailed();
+      return stop(args[0]);
+    }
     if (kind === "verified") {
       clearTimeout(timer);
       security.setProof(args, creator);
@@ -188,17 +207,59 @@ window.proofEvent = (kind, args) => {
     stop("Invalid data received. The session has been cleared.");
   }
 };
+// Only show locally written messages. Network errors and server bodies may contain private data.
 async function signal(path, data) {
-  const response = await fetch("./" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-    credentials: "same-origin",
-    signal: abort.signal,
-  });
-  if (response.status === 401) location.reload();
-  if (!response.ok) throw new Error("unavailable");
-  return response.json();
+  const request = data
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }
+    : {};
+  try {
+    const response = await fetch("./" + path, { ...request, signal: abort.signal });
+    if (response.ok) return await response.json();
+    if (response.status === 401) {
+      el("restart").textContent = "Unlock again";
+      fail("Sign-in expired", "Unlock the app again and use a new invite.");
+    } else if (response.status === 429) {
+      fail("Too many attempts", "Wait a minute before starting a new session.");
+    } else if (response.status === 410) {
+      inviteExpired();
+    } else if (response.status === 409 && ["take", "wait", "answer"].includes(path)) {
+      fail(
+        "Invite unavailable",
+        "It may have expired or already been used. Start again with a new invite.",
+      );
+    } else if (response.status === 409 && path === "publish") {
+      fail("Couldn’t create invite", "The server may be busy. Wait a minute and try again.");
+    } else if (response.status === 403) {
+      fail("Request blocked", "Open the app in a new browser tab and try again.");
+    } else {
+      fail(
+        "Pairing server unavailable",
+        "The server couldn’t complete your request. Try again in a moment.",
+      );
+    }
+  } catch {
+    if (navigator.onLine === false)
+      fail("You’re offline", "Reconnect to the internet and start again.");
+    else
+      fail(
+        "Pairing interrupted",
+        "Couldn’t reach the pairing service reliably. Check your connection and try again.",
+      );
+  }
+  throw new Error("Pairing stopped");
+}
+function inviteExpired() {
+  fail("Invite expired", "Invites last three minutes. Start again and share a new invite.");
+}
+function encryptionFailed() {
+  fail(
+    "Encryption check failed",
+    "The browsers couldn’t establish a secure session. Use a new invite from a trusted source.",
+  );
 }
 function attach(dc) {
   if (
@@ -211,11 +272,18 @@ function attach(dc) {
     return stop("Unexpected data channel.");
   channel = dc;
   dc.binaryType = "arraybuffer";
-  dc.onclose = dc.onerror = () => stop("The other person left or the connection was lost.");
+  dc.onclose = dc.onerror = () => {
+    if (live)
+      fail(
+        "Connection closed",
+        "The other person may have left or lost connection. Start again with a new invite.",
+      );
+    else connectionLost();
+  };
   dc.onopen = () => {
     if (ended) return;
-    el("step").textContent = "Verifying encryption…";
-    if (!window.proofAPI("open")) stop("Could not verify the connection.");
+    progress("verify");
+    if (!window.proofAPI("open")) encryptionFailed();
   };
   dc.onmessage = (e) => {
     if (
@@ -225,11 +293,99 @@ function attach(dc) {
       stop("Invalid data channel input.");
   };
 }
+const steps = {
+  setup: "Checking browser support…",
+  invite: "Checking the invite…",
+  network: "Finding network addresses…",
+  publish: "Creating your invite…",
+  answer: "Sending a reply…",
+  peer: "Connecting the two devices…",
+  verify: "Verifying encryption…",
+};
+let phase;
+function progress(next) {
+  phase = next;
+  el("step").textContent = steps[next];
+}
+function hasRelay() {
+  return settings.iceServers.some((server) =>
+    [server.urls].flat().some((url) => /^turns?:/.test(url)),
+  );
+}
+function connectionLost() {
+  if (ended) return;
+  if (live)
+    return fail(
+      "Connection lost",
+      "Make sure both devices are online. Start a new session and resend any unfinished transfers.",
+    );
+  if (phase === "verify")
+    return fail(
+      "Secure setup interrupted",
+      "The connection ended before encryption was verified. Keep both tabs open and try a new invite.",
+    );
+  if (!hasRelay()) {
+    let hint =
+      "No relay is configured. Try the same home Wi-Fi and allow local network access on both devices.";
+    if (settings.iceServers.length) {
+      if (!pc.localDescription?.sdp.includes(" typ srflx"))
+        hint =
+          "This browser found no public address through STUN. Try another network or allow local network access on both devices.";
+      else if (pc.remoteDescription && !pc.remoteDescription.sdp.includes(" typ srflx"))
+        hint =
+          "The other browser shared no STUN address. Try another network on that device or use the same home Wi-Fi.";
+      else
+        hint =
+          "The devices couldn’t reach each other directly. Check local network permissions or switch networks. No relay was used.";
+    }
+    return fail("Direct connection failed", hint);
+  }
+  if (!pc?.localDescription?.sdp.includes(" typ relay"))
+    return fail(
+      "No relay address",
+      "The devices couldn’t connect and this browser found no relay address. Try another network or check the relay settings.",
+    );
+  fail(
+    "Devices couldn’t connect",
+    "No working path was established. Try another network and a new invite.",
+  );
+}
+function timedOut() {
+  if (phase === "peer" || phase === "verify") return connectionLost();
+  if (phase === "network")
+    return fail(
+      "Network check timed out",
+      "Check local network access in your browser and try again.",
+    );
+  fail("Pairing timed out", "Check your internet connection and start again with a new invite.");
+}
+async function updatePath() {
+  let path = "Unknown";
+  try {
+    const stats = await pc.getStats();
+    const rows = [...stats.values()];
+    const pair =
+      stats.get(rows.find((r) => r.type === "transport")?.selectedCandidatePairId) ??
+      rows.find((r) => r.type === "candidate-pair" && r.nominated && r.state === "succeeded");
+    const types = [stats.get(pair?.localCandidateId), stats.get(pair?.remoteCandidateId)].map(
+      (r) => r?.candidateType,
+    );
+    if (types.includes("relay")) path = "Relayed";
+    else if (types.every((t) => ["host", "srflx", "prflx"].includes(t))) path = "Direct";
+  } catch {
+    /* Some browsers limit network statistics. */
+  }
+  if (!ended && pc.connectionState === "connected") el("networkPath").textContent = path;
+}
+el("security").addEventListener("click", () => {
+  if (live) updatePath();
+});
 async function description(desc) {
+  progress("network");
   await pc.setLocalDescription(desc);
   if (pc.iceGatheringState !== "complete")
     await new Promise((resolve) => {
-      const t = setTimeout(resolve, 4000);
+      const t = setTimeout(resolve, settings.iceServers.length ? 7500 : 4000);
       pc.onicegatheringstatechange = () => {
         if (pc.iceGatheringState === "complete") {
           clearTimeout(t);
@@ -238,16 +394,19 @@ async function description(desc) {
       };
     });
   const sdp = pc.localDescription.sdp;
-  if (!sdp.includes("a=candidate:")) throw new Error("network");
+  if (!sdp.includes("a=candidate:")) {
+    fail(
+      "No network address found",
+      "Allow local network access for your browser or try another network.",
+    );
+    throw new Error("No candidates");
+  }
   return sdp;
 }
 function connecting() {
   view("working", "Connecting", "Keep both tabs open while we pair your browsers.");
   clearTimeout(timer);
-  timer = setTimeout(
-    () => stop("The connection timed out. Check local network permissions and try again."),
-    25000,
-  );
+  timer = setTimeout(timedOut, settings.iceServers.length ? 35000 : 25000);
 }
 async function pair(host) {
   const field = el("code");
@@ -265,18 +424,35 @@ async function pair(host) {
     : window.proofAPI("join", field.value.trim().slice(prefix.length));
   field.value = "";
   if (!room) return warning("This code looks incomplete. Copy the full code and try again.");
+  progress("setup");
   connecting();
   try {
-    if (settings.iceServers.length) settings = await getSettings();
-    pc = new RTCPeerConnection({ iceServers: settings.iceServers });
+    if (!window.RTCPeerConnection)
+      return fail("Browser unsupported", "Open the app in a current browser with WebRTC enabled.");
+    // Only TURN credentials expire. STUN discovery needs no extra server request.
+    if (hasRelay()) settings = await signal("settings");
+    pc = new RTCPeerConnection({ iceServers: settings.iceServers, iceTransportPolicy: "all" });
     pc.ondatachannel = (e) => attach(e.channel);
     pc.onconnectionstatechange = () => {
-      if (["disconnected", "failed"].includes(pc.connectionState))
-        stop("The connection was lost. Open a new session to reconnect.");
+      if (ended) return;
+      if (pc.connectionState === "connected") {
+        if (recoveryTimer) notice("Connection restored.");
+        clearTimeout(recoveryTimer);
+        recoveryTimer = undefined;
+        updatePath();
+      } else if (pc.connectionState === "disconnected" && !recoveryTimer) {
+        el("networkPath").textContent = "Reconnecting…";
+        if (live) {
+          clearTimeout(noticeTimer);
+          el("notice").textContent = "Reconnecting… Keep both tabs open for up to 15 seconds.";
+        }
+        recoveryTimer = setTimeout(connectionLost, 15000);
+      } else if (pc.connectionState === "failed") connectionLost();
     };
     if (host) {
       attach(pc.createDataChannel(prefix, { ordered: true }));
       const sdp = await description(await pc.createOffer());
+      progress("publish");
       const { token } = await signal("publish", { room, sdp });
       if (ended) return;
       clearTimeout(timer);
@@ -292,7 +468,7 @@ async function pair(host) {
         const left = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
         el("expiry").textContent =
           Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left";
-        if (!left) stop("That invitation expired. Create a new one to continue.");
+        if (!left) inviteExpired();
       };
       tick();
       countdown = setInterval(tick, 500);
@@ -304,20 +480,30 @@ async function pair(host) {
       clearInvite();
       el("invite").value = "";
       clearInterval(countdown);
+      progress("peer");
       connecting();
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
     } else {
+      progress("invite");
       const offer = await signal("take", { room });
       await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
       const sdp = await description(await pc.createAnswer());
+      progress("answer");
       await signal("answer", { room, token: offer.token, sdp });
+      if (!ended && phase === "answer") progress("peer");
     }
-  } catch (e) {
-    stop(
-      e.message === "unavailable"
-        ? "This code has expired or was already used."
-        : "Couldn’t connect. Check your network and try again.",
-    );
+  } catch {
+    if (ended) return;
+    if (phase === "setup")
+      fail(
+        "Browser setup failed",
+        "Check that WebRTC is enabled and try again in a current browser.",
+      );
+    else
+      fail(
+        "Pairing failed",
+        "The browsers couldn’t exchange connection details. Update both browsers and try a new invite.",
+      );
   }
 }
 el("code").oninput = () => {
@@ -350,12 +536,6 @@ el("join").onsubmit = (e) => {
   if (!el("joinButton").disabled) pair(false);
 };
 setupInvites();
-async function getSettings() {
-  const response = await fetch("./settings");
-  if (response.status === 401) location.reload();
-  if (!response.ok) throw new Error("unavailable");
-  return response.json();
-}
 el("lockApp").onclick = async () => {
   try {
     const response = await fetch("./logout", {
@@ -373,7 +553,7 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
 async function init() {
-  settings = await getSettings();
+  settings = await signal("settings");
   if (settings.other && new URL(settings.other).protocol === "https:") {
     const other = document.querySelector("nav a:not([aria-current])");
     other.href = settings.other + other.pathname + other.hash;
@@ -390,4 +570,10 @@ async function init() {
   if (!window.proofAPI) throw new Error();
   el("joinButton").disabled = el("create").disabled = false;
 }
-init().catch(() => stop("Go WebAssembly could not load. Please try a current browser."));
+init().catch(() => {
+  if (!ended)
+    fail(
+      "Encryption unavailable",
+      "Reload the app. If it still won’t load, try a current browser with WebAssembly enabled.",
+    );
+});

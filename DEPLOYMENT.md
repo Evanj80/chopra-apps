@@ -60,6 +60,12 @@ done
 3. Once the origin checks pass, add proxied CNAMEs for `chat` and `share` to the existing SWAG origin name. Confirm that it points to SWAG before using the apex as the target. Do not expose port 8080. Check the correct login page, no-store responses and protected assets on a separate network. The edge can see login and signaling requests and can modify served code. Document that trust boundary.
 4. Leave `TURN_URLS` empty for direct WebRTC. Test actual networks. Some peers cannot connect across restrictive NATs or firewalls. The file payload does not go through the HTTP proxy.
 
+## Direct connections
+
+Leave `TURN_URLS` empty for direct-only sessions. To discover addresses across networks, set `STUN_URLS` in both apps to a comma-separated list of `stun:hostname:port` values. It is empty by default. The STUN operator sees the client's public IP and port. The pairing server exchanges connection details, including network candidates. Neither carries chat or file contents. No port forwarding to the app or a local relay is required for outbound STUN. If no direct path works, pairing fails.
+
+For a local opt-in test, run `STUN_URLS=stun:your-host:3478 node tests/run.mjs direct` with an approved STUN host. The test uses Chrome and Firefox, synthetic data and temporary credentials. Add `PUBLIC_ONLY=one` or `PUBLIC_ONLY=1` to omit host candidates from one or both browsers during signaling. A public-only test behind one router may require NAT hairpinning. Test a separate cellular device before drawing conclusions about internet reachability.
+
 ## Optional TURN fallback
 
 Direct WebRTC is the default. [TURN](https://webrtc.org/getting-started/turn-server) can relay encrypted traffic when direct connections fail. It can observe endpoints, timing and volume. No external STUN or TURN service is enabled by default.

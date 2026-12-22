@@ -24,19 +24,38 @@ type settings struct {
 	Servers []iceServer `json:"iceServers"`
 }
 
-type relay struct {
-	urls []string
-	key  []byte
+type iceConfig struct {
+	stun     []string
+	turnURLs []string
+	key      []byte
 }
 
 var turnURL = regexp.MustCompile(`^turns?:[a-zA-Z0-9.-]+:[0-9]{1,5}(\?transport=(tcp|udp))?$`)
 
-func readRelay(urls, path string) (*relay, error) {
+func readICEConfig(urls, path string) (*iceConfig, error) {
+	r := &iceConfig{}
+	if raw := os.Getenv("STUN_URLS"); raw != "" {
+		r.stun = strings.Split(raw, ",")
+		valid := regexp.MustCompile(`^stun:[a-zA-Z0-9.-]+:([0-9]{1,5})$`)
+		for _, u := range r.stun {
+			m := valid.FindStringSubmatch(u)
+			if m == nil {
+				return nil, errors.New("invalid STUN_URLS")
+			}
+			port, _ := strconv.Atoi(m[1])
+			if port < 1 || port > 65535 {
+				return nil, errors.New("invalid STUN port")
+			}
+		}
+		if urls == "" {
+			return r, nil
+		}
+	}
 	if urls == "" {
 		return nil, nil
 	}
-	r := &relay{urls: strings.Split(urls, ",")}
-	for _, u := range r.urls {
+	r.turnURLs = strings.Split(urls, ",")
+	for _, u := range r.turnURLs {
 		if !turnURL.MatchString(u) {
 			return nil, errors.New("invalid TURN_URLS")
 		}
@@ -49,13 +68,16 @@ func readRelay(urls, path string) (*relay, error) {
 	return r, nil
 }
 
-func (r *relay) settings(other string) settings {
+func (r *iceConfig) settings(other string) settings {
 	s := settings{Other: other, Servers: []iceServer{}}
-	if r != nil {
+	if r != nil && len(r.stun) > 0 {
+		s.Servers = append(s.Servers, iceServer{URLs: r.stun})
+	}
+	if r != nil && len(r.turnURLs) > 0 {
 		user := strconv.FormatInt(time.Now().Add(2*time.Hour).Unix(), 10) + ":" + token()
 		mac := hmac.New(sha1.New, r.key)
 		mac.Write([]byte(user))
-		s.Servers = append(s.Servers, iceServer{r.urls, user, base64.StdEncoding.EncodeToString(mac.Sum(nil))})
+		s.Servers = append(s.Servers, iceServer{r.turnURLs, user, base64.StdEncoding.EncodeToString(mac.Sum(nil))})
 	}
 	return s
 }

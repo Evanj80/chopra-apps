@@ -10,6 +10,10 @@ import assert from "node:assert/strict";
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(process.cwd(), ".build/browsers");
 const suite = process.argv[2] || "full";
 const stack = suite.startsWith("containers");
+// Normal tests never contact external STUN providers.
+if (suite !== "direct") delete process.env.STUN_URLS;
+if (suite === "direct" && !process.env.STUN_URLS)
+  throw Error("Set STUN_URLS for the direct network test");
 const temp = await mkdtemp(join(tmpdir(), "chopra-"));
 const password = randomBytes(32).toString("base64url");
 function run(cmd, args = [], input) {
@@ -47,10 +51,13 @@ try {
     }
   }
   process.env.TEST_PASSWORD = password;
+  if (suite === "direct") await import("./direct.mjs");
   if (stack) await import("./gate.mjs");
   if (suite === "containers") await import("./invites.mjs");
   if (["full", "apps", "containers"].includes(suite)) await import("./apps.mjs");
   if (["full", "security", "containers"].includes(suite)) await import("./security.mjs");
+  if (["full", "connections", "containers"].includes(suite))
+    await import("./connection-errors.mjs");
   if (suite === "full") await import("./browsers.mjs");
   if (suite === "design") await import("./design.mjs");
   if (suite.endsWith("large")) await import("./large.mjs");

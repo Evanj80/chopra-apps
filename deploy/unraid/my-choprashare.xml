@@ -13,5 +13,6 @@
   <Config Name="Public origin" Target="PUBLIC_ORIGIN" Default="https://share.evanchopra.com" Mode="" Description="Exact HTTPS origin without a trailing slash" Type="Variable" Display="always" Required="true" Mask="false">https://share.evanchopra.com</Config>
   <Config Name="Other app origin" Target="OTHER_ORIGIN" Default="https://chat.evanchopra.com" Mode="" Description="App switcher destination" Type="Variable" Display="advanced" Required="true" Mask="false">https://chat.evanchopra.com</Config>
   <Config Name="Password verifier" Target="/run/secrets/password.hash" Default="/mnt/user/appdata/chopra-apps/secrets/password.hash" Mode="ro" Description="Read-only hash file, UID 65532" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/chopra-apps/secrets/password.hash</Config>
+  <Config Name="Optional STUN URLs" Target="STUN_URLS" Default="" Mode="" Description="Comma-separated stun:host:port addresses. The operator sees your IP. Empty disables STUN." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Optional TURN URLs" Target="TURN_URLS" Default="" Mode="" Description="Requires a second read-only file at /run/secrets/turn.key. Leave empty for direct WebRTC." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>

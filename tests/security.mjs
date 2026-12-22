@@ -62,6 +62,15 @@ async function scan(p, image, message) {
   assert(await p.evaluate(() => window.testTrack.readyState === "ended"));
 }
 async function join(a, b) {
+  await a.evaluate(() => {
+    const Peer = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends Peer {
+      constructor(options) {
+        super(options);
+        window.testPeer = this;
+      }
+    };
+  });
   await a.click("#create");
   await a.locator("#invite").waitFor();
   await a.click("#showQR");
@@ -70,6 +79,16 @@ async function join(a, b) {
   await b.fill("#code", await a.inputValue("#invite"));
   await b.click("#joinButton");
   await Promise.all([a, b].map((p) => p.locator("#room").waitFor()));
+  await a.waitForFunction(() => document.querySelector("#networkPath").textContent === "Direct");
+  await a.evaluate(() => {
+    const peer = window.testPeer;
+    Object.defineProperty(peer, "connectionState", { value: "disconnected", configurable: true });
+    peer.dispatchEvent(new Event("connectionstatechange"));
+    if (!document.querySelector("#networkPath").textContent.includes("Reconnecting")) throw Error("no recovery");
+    delete peer.connectionState;
+    peer.dispatchEvent(new Event("connectionstatechange"));
+  });
+  await a.waitForFunction(() => document.querySelector("#networkPath").textContent === "Direct");
   return invite;
 }
 async function tryFileEvents(p) {
@@ -189,6 +208,22 @@ try {
       assert.equal(await p.textContent("#fingerprint"), "");
       assert(await p.locator("#verifiedMark").isHidden());
     }
+    for (const p of pair) {
+      await p.reload();
+      await p.locator("#create:enabled").waitFor();
+    }
+    await join(a, b);
+    await a.evaluate(() => {
+      const peer = window.testPeer;
+      Object.defineProperty(peer, "connectionState", { value: "disconnected" });
+      peer.dispatchEvent(new Event("connectionstatechange"));
+    });
+    await a.locator("#notice").filter({ hasText: "Reconnecting" }).waitFor();
+    await a.locator("#done").waitFor({ timeout: 20000 });
+    assert.equal(await a.textContent("#title"), "Connection lost");
+    assert.equal(await a.textContent("#fingerprint"), "");
+    await b.locator("#done").waitFor();
+    console.log("PASS", app, "temporary recovery and sustained disconnect cleanup");
     for (const p of pair) await p.close();
     console.log(
       "PASS",

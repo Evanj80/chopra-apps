@@ -68,6 +68,7 @@ func TestAccess(t *testing.T) {
 	}
 }
 func TestSettings(t *testing.T) {
+	t.Setenv("STUN_URLS", "")
 	for _, o := range []string{"", "http://chat.example.test", "https://user@chat.example.test", "https://chat.example.test/", "https://chat.example.test#frag"} {
 		if publicHost(o) != "" {
 			t.Fatal("invalid origin accepted")
@@ -76,15 +77,33 @@ func TestSettings(t *testing.T) {
 	key := token()
 	file := filepath.Join(t.TempDir(), "key")
 	os.WriteFile(file, []byte(key), 0600)
-	if r, e := readRelay("turn:example.test:3478", file+"missing"); e == nil || r != nil {
+	if r, e := readICEConfig("turn:example.test:3478", file+"missing"); e == nil || r != nil {
 		t.Fatal("missing key")
 	}
-	r, e := readRelay("turn:example.test:3478?transport=udp,turns:example.test:5349?transport=tcp", file)
+	r, e := readICEConfig("turn:example.test:3478?transport=udp,turns:example.test:5349?transport=tcp", file)
 	if e != nil {
 		t.Fatal(e)
 	}
 	a, b := r.settings(""), r.settings("")
 	if len(a.Servers) != 1 || len(a.Servers[0].URLs) != 2 || a.Servers[0].Credential == b.Servers[0].Credential || a.Servers[0].Credential == key {
 		t.Fatal("TURN credentials")
+	}
+}
+
+func TestDirectSTUN(t *testing.T) {
+	for _, bad := range []string{"turn:example.org:3478", "stun:x:0", "stun:x:65536", "stun:user@host:3478"} {
+		t.Setenv("STUN_URLS", bad)
+		if _, err := readICEConfig("", ""); err == nil {
+			t.Fatal("accepted invalid STUN")
+		}
+	}
+	t.Setenv("STUN_URLS", "stun:example.org:3478,stun:example.org:443")
+	r, err := readICEConfig("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := r.settings("").Servers
+	if len(servers) != 1 || len(servers[0].URLs) != 2 || servers[0].Credential != "" || servers[0].Username != "" {
+		t.Fatal("expected STUN only")
 	}
 }
