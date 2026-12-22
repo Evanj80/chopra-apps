@@ -7,32 +7,22 @@ export function setupSecurity(el, app, end) {
   let number = "",
     expected = "",
     camera,
-    verified = false,
-    mismatch = false;
+    verified = false;
   let copiedTimer;
   function setVerified(value) {
     verified = value;
     el("verifiedMark").hidden = !value;
     el("connectionLabel").textContent = value
       ? "Recipient verified"
-      : mismatch
-        ? "Check recipient"
-        : "End-to-end encrypted";
+      : "End-to-end encrypted";
     el("security").setAttribute(
       "aria-label",
       "Session security, " + el("connectionLabel").textContent,
     );
-    el("security").classList.toggle("mismatch", mismatch);
-    el("peerStatus").textContent = value
-      ? "Verified on this device"
-      : mismatch
-        ? "Safety numbers differ"
-        : "Not verified";
+    el("peerStatus").textContent = value ? "Verified on this device" : "Not verified";
     el("verifyRecipient").textContent = value ? "View safety number" : "Verify recipient";
     el("markVerified").textContent = value ? "Clear verification" : "Mark as verified";
     el("markVerified").classList.toggle("secondary", value);
-    el("markVerified").hidden = mismatch;
-    el("endUnsafe").hidden = !mismatch;
   }
   function feedback(message = "", kind = "") {
     el("comparisonResult").textContent = message;
@@ -54,12 +44,7 @@ export function setupSecurity(el, app, end) {
   function page(comparing) {
     stopCamera();
     resetCopy();
-    feedback(
-      mismatch
-        ? "Safety numbers differ. End this session and contact the other person separately."
-        : "",
-      mismatch ? "error" : "",
-    );
+    feedback();
     el("securitySummary").hidden = comparing;
     el("comparison").hidden = !comparing;
     el("securityTitle").textContent = comparing ? "Safety number" : "Session security";
@@ -96,7 +81,6 @@ export function setupSecurity(el, app, end) {
     for (const part of cipher.split(/(?<=_)/))
       el("cipher").append(part, document.createElement("wbr"));
     el("fingerprint").textContent = number.match(/.{5}/g).join(" ");
-    mismatch = false;
     setVerified(false);
     el("verifyRecipient").onclick = () => {
       page(true);
@@ -112,10 +96,7 @@ export function setupSecurity(el, app, end) {
   async function scan() {
     if (camera) {
       stopCamera();
-      feedback(
-        mismatch ? "Safety numbers differ. Check with your recipient separately." : "",
-        mismatch ? "error" : "",
-      );
+      feedback();
       return;
     }
     if (!number) return;
@@ -128,9 +109,9 @@ export function setupSecurity(el, app, end) {
     feedback("Scan the safety number on the other device.");
     try {
       await readQR(el("verifyVideo"), request.signal, (text) => {
+        if (camera !== request || request.signal.aborted || !number) return;
         stopCamera();
         if (text === expected) {
-          mismatch = false;
           setVerified(verified);
           feedback("Safety numbers match.", "success");
           return;
@@ -141,12 +122,9 @@ export function setupSecurity(el, app, end) {
         } else if (parts[1] === app && parts[3] === number) {
           feedback("That’s your own code. Scan the other device.", "error");
         } else {
-          mismatch = true;
-          setVerified(false);
-          feedback(
-            "Safety numbers differ. End this session and contact the other person separately.",
-            "error",
-          );
+          // Use the same synchronous teardown as disconnect. No dismissible
+          // warning or later scan can resume this connection.
+          end("Safety numbers differ. Contact the other person separately before pairing again.");
         }
       });
     } catch {
@@ -190,16 +168,14 @@ export function setupSecurity(el, app, end) {
     }
   };
   el("markVerified").onclick = () => {
-    if (!number || mismatch || camera) return;
+    if (!number || camera) return;
     setVerified(!verified);
     dialog.close();
   };
-  el("endUnsafe").onclick = () => end("You ended the session after a safety number mismatch.");
   return {
     setProof,
     clear() {
       number = expected = "";
-      mismatch = false;
       setVerified(false);
       stopCamera();
       dialog.close();

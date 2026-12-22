@@ -633,10 +633,6 @@ body.active {
   width: 16px;
   height: 16px;
 }
-#security.mismatch .connection,
-#security.mismatch .connection svg {
-  color: var(--red);
-}
 #security:hover .session-name {
   color: var(--link);
 }
@@ -1541,9 +1537,6 @@ progress::-moz-progress-bar {
 }
 #comparisonResult[data-kind="error"] {
   color: var(--red);
-}
-#endUnsafe {
-  background: #c72c2a;
 }
 #markVerified.secondary {
   color: var(--link);

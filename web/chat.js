@@ -94,6 +94,7 @@ export function setupChat({ el, add, send, stop, notice }) {
   };
   form.onsubmit = (e) => {
     e.preventDefault();
+    if (document.querySelector("dialog[open]")) return;
     const text = input.value.trim();
     if (!text) return;
     if (queue.length >= 20) return notice("Wait for earlier messages to arrive.");

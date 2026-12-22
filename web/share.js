@@ -157,7 +157,11 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
     status(tx, "Awaiting acceptance");
     control("offer", tx, { name: tx.name, size: tx.total });
   }
+  // Window paste/drop events can reach us even when a modal owns focus.
+  // Check again when the system file picker returns.
+  const canChoose = () => !closed && !document.querySelector("dialog[open]");
   function choose(files) {
+    if (!canChoose()) return;
     for (const file of files) {
       if (file.size > LIMIT) {
         notice("The file limit is 1 GB (1,000,000,000 bytes).");
@@ -423,12 +427,14 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
     choose(picker.files);
     picker.value = "";
   };
-  el("attach").onclick = el("browse").onclick = () => picker.click();
+  el("attach").onclick = el("browse").onclick = () => {
+    if (canChoose()) picker.click();
+  };
   const events = new AbortController();
   const on = (name, handler) => window.addEventListener(name, handler, { signal: events.signal });
   on("dragover", (e) => {
     e.preventDefault();
-    if (e.dataTransfer.types.includes("Files")) board.classList.add("dragging");
+    if (canChoose() && e.dataTransfer.types.includes("Files")) board.classList.add("dragging");
   });
   on("dragleave", (e) => {
     if (!e.relatedTarget) board.classList.remove("dragging");
@@ -436,12 +442,12 @@ export function setupSharing({ el, add, send, stop, notice, chat, nearEnd, jump 
   on("drop", (e) => {
     e.preventDefault();
     board.classList.remove("dragging");
-    choose(e.dataTransfer.files);
+    if (canChoose()) choose(e.dataTransfer.files);
   });
   on("paste", (e) => {
     if (e.clipboardData.files.length) {
       e.preventDefault();
-      choose(e.clipboardData.files);
+      if (canChoose()) choose(e.clipboardData.files);
     }
   });
   return {

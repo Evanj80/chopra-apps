@@ -14,7 +14,7 @@ Two people, two browsers, one live session. **ChopraChat** handles messages, pho
 
 ## Verify the recipient
 
-Tap the session title to see the negotiated cipher and key exchange. Choose **Verify recipient**. Scan the other screen’s safety QR in person or compare all 60 digits over a trusted call. **If they differ, end the session.**
+Tap the session title to see the negotiated cipher and key exchange. Choose **Verify recipient**. Scan the other screen’s safety QR in person or compare all 60 digits over a trusted call. A mismatched safety QR ends the session automatically. **If the digits differ during a manual comparison, end the session.**
 
 The [safety number](web/security.js) comes from SHA-256 of the channel binding. Each person marks the match locally. Verification expires with the session.
 

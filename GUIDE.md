@@ -35,7 +35,7 @@ During a session, tap the title to see the negotiated browser-to-browser TLS ver
 1. Both people open **Verify recipient**. Each screen shows the same safety number, in twelve groups of five digits.
 2. In person, use **Scan QR code** on one device to scan the safety QR on the other. At a distance, compare every group via a trusted call. Copying a number can leave it in clipboard history. Comparing via the session being checked cannot establish that the other person is the intended recipient.
 3. After a match, tap **Mark as verified**. The checkmark is local. The other person does their own comparison. To remove the checkmark, open **View safety number** and tap **Clear verification**.
-4. A different session's safety QR clears the checkmark and offers **End session**. If the numbers differ, stop sharing and contact the other person separately. A fresh pairing produces a new number. Verification is optional and lasts only for the current session.
+4. Scanning a safety QR from another session immediately ends the connection and cancels transfers. If you compare digits manually and they differ, end the session yourself. Contact the other person separately before pairing again. A fresh pairing produces a new number. Verification is optional and lasts only for the current session.
 
 See the [session security panel](screenshots/chat-security-mobile.png) and [safety number screen](screenshots/chat-verify-mobile.png) from a synthetic test.
 

@@ -72,6 +72,19 @@ async function join(a, b) {
   await Promise.all([a, b].map((p) => p.locator("#room").waitFor()));
   return invite;
 }
+async function tryFileEvents(p) {
+  await p.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["private"], "blocked.txt"));
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+    for (const type of ["dragover", "drop"])
+      window.dispatchEvent(new DragEvent(type, { dataTransfer: data, cancelable: true }));
+    const picker = document.querySelector("#picker");
+    picker.files = data.files;
+    picker.dispatchEvent(new Event("change"));
+  });
+  assert.equal(await p.locator(".transfer").count(), 0);
+}
 try {
   for (const app of ["chat", "share"]) {
     const a = await chrome.newPage(browserOptions);
@@ -117,6 +130,13 @@ try {
     await b.getByText(/Camera unavailable/).waitFor();
     await b.click("#securityBack");
     await b.click("#securityClose");
+    for (const id of ["securityPanel", "leave", "info", "qrDialog"]) {
+      await b.locator("#" + id).evaluate((dialog) => dialog.showModal());
+      await tryFileEvents(b);
+      await b.keyboard.press("Escape");
+      await b.locator("#" + id).waitFor({ state: "hidden" });
+    }
+    assert.equal(await a.locator(".transfer").count(), 0);
     assert.equal(requests, 0, "comparison must work without contacting any server");
     for (const p of pair) p.off("request", count);
     await a.click("#end");
@@ -134,17 +154,46 @@ try {
     await show(b);
     assert((await snapshot(b)).value !== guest.value, "fresh session must have a fresh number");
     await b.click("#markVerified");
+    // Hold the first read until after teardown, with a second file queued.
+    await b.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = function () {
+        Blob.prototype.arrayBuffer = read;
+        return new Promise((resolve) => {
+          window.finishRead = () => resolve(read.call(this));
+        });
+      };
+      const data = new DataTransfer();
+      for (const name of ["active.txt", "queued.txt"])
+        data.items.add(new File(["test"], name));
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data }));
+    });
+    await a.getByRole("button", { name: "Accept", exact: true }).click();
+    await b.waitForFunction(() => !!window.finishRead);
+    assert.equal(await b.locator(".transfer").count(), 2);
     await show(b);
-    await scan(b, host.data, "Safety numbers differ");
-    assert(await b.locator("#markVerified").isHidden());
-    assert(await b.locator("#verifiedMark").isHidden());
-    await b.click("#endUnsafe");
+    await fakeCamera(b, host.data);
+    await b.click("#scanSafety");
+    await b.locator("#intro").filter({ hasText: "Safety numbers differ" }).waitFor();
+    await b.keyboard.press("Escape");
+    await b.evaluate(() => {
+      window.finishRead();
+      document.querySelector("#message").value = "blocked";
+      document.querySelector("#composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    });
+    await tryFileEvents(b);
     await Promise.all(pair.map((p) => p.locator("#done").waitFor()));
+    assert(await b.evaluate(() => window.testTrack.readyState === "ended"));
+    for (const p of pair) {
+      assert.equal(await p.locator(".transfer,.bubble,dialog[open]").count(), 0);
+      assert.equal(await p.textContent("#fingerprint"), "");
+      assert(await p.locator("#verifiedMark").isHidden());
+    }
     for (const p of pair) await p.close();
     console.log(
       "PASS",
       app,
-      "safety QR both ways, own/invite/stale QR rejection, fresh numbers, camera cleanup, local-only checks",
+      "safety QR, automatic mismatch teardown, active and queued cancellation, modal file blocking",
     );
   }
 } finally {

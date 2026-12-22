@@ -9,6 +9,14 @@ try {
     const base = origin(app),
       other = app === "chat" ? "share" : "chat";
     const http = page.request;
+    for (const path of ["/" + app + "/", "/proof.wasm"]) {
+      const response = await http.get(base + path);
+      assert.equal(response.status(), path === "/proof.wasm" ? 401 : 200);
+      const headers = response.headers();
+      assert.equal(headers["strict-transport-security"], "max-age=86400");
+      assert.equal(headers["permissions-policy"], "camera=(self), microphone=(), geolocation=()");
+      assert.equal(headers["cache-control"], "no-store");
+    }
     const post = (path, data = {}, from = base) =>
       http.post(base + "/" + app + "/" + path, { data, headers: { Origin: from } });
     for (const file of [
