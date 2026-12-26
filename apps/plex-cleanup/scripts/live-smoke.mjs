@@ -45,6 +45,11 @@ try {
       poster: i === 4999 ? "javascript:alert(1)" : "/api/art/" + (i + 1) + "/poster",
       backdrop: "/api/art/" + (i + 1) + "/backdrop",
     }));
+    const related = {
+      id: "synthetic-season", title: "Related season", type: "season",
+      parentId: "5000", year: 2020, summary: "", genres: [],
+      keepBy: [{ id: "other-member", name: "Other member" }],
+    };
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -68,6 +73,7 @@ try {
           json: {
             user, fixture: false, mode: "plex", readOnly: true,
             memberManagement: state !== "restricted",
+            keepEnabled: state === "keeps",
           },
         });
       }
@@ -76,6 +82,15 @@ try {
         assert.equal(state, "requestable");
         state = "pending";
         return route.fulfill({ json: { ok: true } });
+      }
+      if (url.pathname === "/api/keep") {
+        assert.equal(state, "keeps");
+        assert.equal(route.request().method(), "POST");
+        const { id, starred } = route.request().postDataJSON();
+        const item = items.find((i) => i.id === id);
+        assert(item);
+        item.keepBy = starred ? [{ id: "synthetic-user", name: "Test member" }] : [];
+        return route.fulfill({ json: { keepBy: item.keepBy } });
       }
       if (url.pathname === "/api/members") {
         assert.equal(state, "owner");
@@ -97,8 +112,8 @@ try {
             status: 403,
             json: { error: "Access denied" },
           });
-        assert(["approved", "owner"].includes(state), "catalog requested without approval");
-        return route.fulfill({ json: { items: state === "owner" ? [] : items } });
+        assert(["approved", "owner", "keeps"].includes(state), "catalog requested without approval");
+        return route.fulfill({ json: { items: state === "owner" ? [] : state === "keeps" ? [...items, related] : items } });
       }
       if (url.pathname === "/api/logout" && route.request().method() === "POST") {
         state = "signed-out";
@@ -149,6 +164,16 @@ try {
     await requestRow.getByText(/^Revoked · /).waitFor();
     await requestRow.getByRole("button", { name: "Approve" }).click();
     await requestRow.getByText(/^Approved · /).waitFor();
+    calls.length = 0;
+    state = "keeps";
+    await page.goto(origin + "/item/5000");
+    await page.getByText("Related titles have keep marks.").waitFor();
+    await page.getByRole("button", { name: "Mark to keep" }).click();
+    await page.getByText("Marked to keep by Test member. Review with these members before removing media.").waitFor();
+    await page.getByRole("link", { name: "Starred", exact: true }).first().click();
+    await page.getByRole("link", { name: "Distant Horizon" }).click();
+    await page.getByRole("button", { name: "Remove my keep" }).click();
+    await page.getByRole("button", { name: "Mark to keep" }).waitFor();
     calls.length = 0;
     state = "unknown";
     await page.reload();

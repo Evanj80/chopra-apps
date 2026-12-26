@@ -70,6 +70,7 @@ type Item = {
   bytes: number;
   files: number;
   stars: Person[];
+  keepBy?: Person[];
   resolution?: string;
   codec?: string;
   bitrate?: number;
@@ -113,6 +114,7 @@ type Session = {
   readOnly?: boolean;
   loginUrl?: string;
   memberManagement?: boolean;
+  keepEnabled?: boolean;
 };
 type Storage = {
   capacity: number;
@@ -215,6 +217,7 @@ const ctx = createContext<{
   user: User;
   demo: boolean;
   memberManagement: boolean;
+  keepEnabled: boolean;
   artRevision: number;
   items: Item[];
   selected: Set<string>;
@@ -243,10 +246,12 @@ function Sidebar({
   user,
   demo,
   memberManagement,
+  keepEnabled,
 }: {
   user: User;
   demo: boolean;
   memberManagement: boolean;
+  keepEnabled: boolean;
   storage?: Storage;
 }) {
   return (
@@ -261,7 +266,7 @@ function Sidebar({
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav">
         {navItems
-          .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to))
+          .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred"))
           .map(({ to, label, icon: I }) => (
             <NavLink
               key={to}
@@ -384,11 +389,11 @@ function Header({ user }: { user: User }) {
   );
 }
 function MobileNav() {
-  const { demo } = useApp();
+  const { demo, keepEnabled } = useApp();
   return (
     <nav className="mobile-nav" aria-label="Main navigation">
       {navItems
-        .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to))
+        .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred"))
         .map(({ to, label, icon: I }) => (
           <NavLink
             end={to === "/"}
@@ -583,8 +588,8 @@ function PlexHome() {
     </>
   );
 }
-function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" }) {
-  const { items } = useApp(),
+function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred" }) {
+  const { items, user } = useApp(),
     [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") || "");
   const [limit, setLimit] = useState(120);
@@ -611,11 +616,13 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" }) {
   const base = useMemo(
     () =>
       items.filter((i) =>
-        kind === "search"
+        kind === "starred"
+          ? !!i.keepBy?.some((p) => p.id === user.id)
+          : kind === "search"
           ? i.type === "movie" || i.type === "series"
           : i.type === kind,
       ),
-    [items, kind],
+    [items, kind, user.id],
   );
   const fuse = useMemo(
     () =>
@@ -659,9 +666,11 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" }) {
             ? "Movies"
             : kind === "series"
               ? "TV Shows"
+              : kind === "starred"
+                ? "Starred"
               : "Search results"
         }
-        sub="Browse your authorized Plex library."
+        sub={kind === "starred" ? "Titles you have marked to keep." : "Browse your authorized Plex library."}
       />
       {kind === "search" && (
         <input
@@ -756,9 +765,86 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" }) {
     </>
   );
 }
+function PlexKeepPanel({ item }: { item: Item }) {
+  const { user, items, notify } = useApp();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const own = !!item.keepBy?.some((p) => p.id === user.id);
+  const related = useMemo(() => {
+    const byId = new Map(items.map((i) => [i.id, i]));
+    function ancestors(id: string): Set<string> {
+      const seen = new Set<string>();
+      let parent = byId.get(id)?.parentId;
+      while (parent && !seen.has(parent)) {
+        seen.add(parent);
+        parent = byId.get(parent)?.parentId;
+      }
+      return seen;
+    }
+    const parents = ancestors(item.id);
+    return items.filter((i) => i.id !== item.id && !!i.keepBy?.length &&
+      (parents.has(i.id) || ancestors(i.id).has(item.id)));
+  }, [items, item.id]);
+  async function toggleKeep() {
+    if (busy) return;
+    setBusy(true);
+    const key = ["catalog", user.id];
+    try {
+      const result = await api<{ keepBy: Person[] }>("/keep", { id: item.id, starred: !own });
+      // A completed request must never restore a previous account's catalog.
+      const session = qc.getQueryData<Session>(["session"]);
+      if (session?.user?.id !== user.id || !session.user.approved || !session.user.eligible) return;
+      await qc.cancelQueries({ queryKey: key, exact: true });
+      const current = qc.getQueryData<Session>(["session"]);
+      if (current?.user?.id !== user.id || !current.user.approved || !current.user.eligible) return;
+      qc.setQueryData<{ items: Item[] }>(key, (old) => old && ({
+        ...old,
+        items: old.items.map((i) => i.id === item.id ? { ...i, keepBy: result.keepBy || [] } : i),
+      }));
+      notify(own ? "Removed your keep mark" : "Marked to keep");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="panel plex-keep-panel">
+      <div className="section-head">
+        <div>
+          <h2>Keep this title</h2>
+          <p className="subtle">Share your preference with the workspace.</p>
+        </div>
+        <button className={own ? "outline-btn pressed" : "primary-btn"} disabled={busy}
+          aria-pressed={own} onClick={() => void toggleKeep()}>
+          <Star size={17} fill={own ? "currentColor" : "none"} />
+          {busy ? "Saving…" : own ? "Remove my keep" : "Mark to keep"}
+        </button>
+      </div>
+      {!!item.keepBy?.length && (
+        <div className="warning-box">
+          <AlertTriangle size={20} />
+          <p>Marked to keep by {item.keepBy.map((p) => p.name).join(", ")}. Review with these members before removing media.</p>
+        </div>
+      )}
+      {related.length > 0 && (
+        <div className="warning-box">
+          <AlertTriangle size={20} />
+          <div>
+            <p>Related titles have keep marks.</p>
+            {related.slice(0, 8).map((r) => (
+              <p key={r.id}><Link className="text-link" to={"/item/" + encodeURIComponent(r.id)}>{r.title}</Link> · {r.keepBy?.map((p) => p.name).join(", ")}</p>
+            ))}
+            {related.length > 8 && <p>And {related.length - 8} more related titles.</p>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
 function PlexDetail() {
   const { id } = useParams(),
-    { items } = useApp(),
+    { items, keepEnabled } = useApp(),
     navigate = useNavigate();
   const item = items.find((i) => i.id === id);
   if (!item)
@@ -803,6 +889,7 @@ function PlexDetail() {
           </div>
         </div>
       </section>
+      {keepEnabled && <PlexKeepPanel key={item.id} item={item} />}
       <section className="panel plex-metadata">
         <h2>Media information</h2>
         <dl className="facts">
@@ -2850,6 +2937,7 @@ function App() {
     user,
     demo,
     memberManagement: session.data?.memberManagement === true,
+    keepEnabled: session.data?.keepEnabled === true && !demo,
     artRevision: catalog.dataUpdatedAt,
     items,
     selected,
@@ -2862,7 +2950,7 @@ function App() {
   return (
     <ctx.Provider value={ctxValue}>
       <div className="app-shell">
-        <Sidebar user={user} demo={demo} memberManagement={ctxValue.memberManagement} storage={storage.data} />
+        <Sidebar user={user} demo={demo} memberManagement={ctxValue.memberManagement} keepEnabled={ctxValue.keepEnabled} storage={storage.data} />
         <div className="workspace">
           <Header user={user} />
           <main
@@ -2907,7 +2995,7 @@ function App() {
                 />
                 <Route
                   path="/starred"
-                  element={demo ? <Library kind="starred" /> : <Link to="/" />}
+                  element={demo ? <Library kind="starred" /> : ctxValue.keepEnabled ? <PlexLibrary kind="starred" /> : <Link to="/" />}
                 />
                 <Route
                   path="/search"

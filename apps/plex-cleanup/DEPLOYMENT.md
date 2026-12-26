@@ -9,11 +9,12 @@ Plex mode exposes an authenticated catalog and artwork. It cannot delete media o
 3. Create a dedicated private approval directory outside source control. Its `approvals.json` has the shape below. Replace the synthetic IDs with verified IDs, including the owner in the approved list.
 
    ```json
-   {"ownerId":"12345","approvedIds":["12345","67890"]}
+   {"ownerId":"12345","approvedIds":["12345"]}
    ```
 
-   Make the file readable by container UID 65532 with mode 0400 or 0600. Ensure the directory is traversable by that UID. Mount the directory read-only so approval changes can be made by atomic file replacement. Keep credentials and private evidence out of source control.
-4. Create a private network that reaches Plex and the reverse proxy. Use the Compose or Unraid example with no published backend ports, no media mounts, and no Docker socket. Keep the container nonroot and read-only.
+   Begin with the verified owner ID as the sole base approval. Make the file readable by container UID 65532 with mode 0400 or 0600. Ensure the directory is traversable by that UID. Mount the directory read-only so approval changes can be made by atomic file replacement. Keep credentials and private evidence out of source control.
+4. To enable member management and favorites, set `PURGE_STATE_DIR=/data` and bind a separate dedicated writable directory at `/data`. Create it with owner UID/GID 65532 and mode 0700. Keep it outside source control, back it up privately, and run one service instance against it. The container root filesystem remains read-only. Omit the setting and mount to leave these features disabled.
+5. Create a private network that reaches Plex and the reverse proxy. Use the Compose or Unraid example with no published backend ports, no media mounts, and no Docker socket. Keep the container nonroot and read-only.
 
 ## Private ingress
 
@@ -25,6 +26,8 @@ Validate the nginx configuration and TLS certificate before an authorized reload
 
 ## Validate and operate
 
-Validate the rendered configuration before starting the service. After authorized activation, check that signed-out and unapproved accounts cannot access the catalog, approved accounts see only allowed sections, and artwork remains scoped. Confirm mutation endpoints are unavailable. Remove an account from the approval file to verify revocation on its next check. Restarting the service expires its sessions.
+Validate the rendered configuration before starting the service. After authorized activation, check that signed-out and unapproved accounts cannot access the catalog, approved accounts see only allowed sections, and artwork remains scoped. Confirm media and manager mutation endpoints are unavailable.
 
-For rollback, stop only this service and remove its proxy route after validating the proxy configuration. Preserve private evidence securely. No media changes are performed by this service.
+With state enabled, a signed-in Plex member can request access after server membership and library access are verified. The verified owner can approve or revoke requests. Revocation takes effect on the next authorization check. Favorites and membership decisions are stored in the dedicated application state directory. They do not modify Plex media. Check that favorites are scoped to authorized members and persist after restart. Restarting the service expires its sessions.
+
+For rollback, stop only this service and remove its proxy route after validating the proxy configuration. Preserve private evidence and application state securely. Keep the deployed image pinned to its verified immutable digest. Back up state before changing versions and avoid opening the same state from multiple instances. No media changes are performed by this service.

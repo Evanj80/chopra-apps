@@ -27,11 +27,12 @@ type authService interface {
 	CheckArtwork(*http.Request) (plexauth.Identity, error)
 }
 type catalogCache struct {
-	client   *plex.Client
-	token    string
-	sections []string
-	expires  time.Time
-	items    int
+	client       *plex.Client
+	token        string
+	sections     []string
+	expires      time.Time
+	items        int
+	itemSections map[string]string
 }
 
 const maxCatalogSessions = 16
@@ -55,6 +56,7 @@ type production struct {
 	client *http.Client
 	mu     sync.Mutex
 	cache  map[string]catalogCache
+	keep   *keepStore
 }
 
 func productionConfig() (plexauth.Config, error) {
@@ -85,7 +87,17 @@ func newProduction() (*production, error) {
 	if _, e = plex.New(c.ServerURL, "configuration-check", c.Libraries, nil); e != nil {
 		return nil, e
 	}
-	return &production{auth: a, config: c, cache: map[string]catalogCache{}}, nil
+	var keep *keepStore
+	if c.StateDir != "" {
+		if !keepServerID(c.ServerID) {
+			return nil, errKeepState
+		}
+		keep, e = openKeepStore(c.StateDir)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return &production{auth: a, config: c, cache: map[string]catalogCache{}, keep: keep}, nil
 }
 func (p *production) evict(r *http.Request) {
 	if c, e := r.Cookie("purge_session"); e == nil {
@@ -137,7 +149,11 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			p.evict(r)
 		}
-		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start", "memberManagement": p.config.StateDir != ""})
+		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start", "memberManagement": p.config.StateDir != "", "keepEnabled": p.keep != nil})
+		return
+	}
+	if r.URL.Path == "/api/keep" {
+		p.keepHTTP(w, r)
 		return
 	}
 	if r.URL.Path == "/api/members" || r.URL.Path == "/api/access-request" || r.URL.Path == "/api/members/approve" || r.URL.Path == "/api/members/revoke" {
@@ -199,6 +215,10 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 503, "Catalog unavailable")
 			return
 		}
+		itemSections := make(map[string]string, len(items))
+		for _, item := range items {
+			itemSections[item.Key] = item.Library
+		}
 		if key != "" {
 			p.mu.Lock()
 			if p.cache == nil {
@@ -218,9 +238,10 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				problem(w, 503, "Catalog cache at capacity")
 				return
 			}
-			p.cache[key] = catalogCache{client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items)}
+			p.cache[key] = catalogCache{client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items), itemSections: itemSections}
 			p.mu.Unlock()
 		}
+		keeps := p.keep.snapshot(p.config.ServerID)
 		out := []Item{}
 		for _, v := range items {
 			typ := v.Type
@@ -228,6 +249,10 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				typ = "series"
 			}
 			item := Item{ID: v.Key, Title: v.Title, Year: v.Year, Type: typ, ParentID: v.ParentKey, Summary: v.Summary, Genres: v.Genres, Stars: []Person{}, Managed: false, Blocked: "Read-only catalog"}
+			item.KeepBy = keeps[v.Key]
+			if item.KeepBy == nil {
+				item.KeepBy = []Person{}
+			}
 			item.Bytes = v.Bytes
 			item.Files = v.Files
 			item.Resolution = v.Resolution

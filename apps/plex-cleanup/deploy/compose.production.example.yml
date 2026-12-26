@@ -19,11 +19,17 @@ services:
       PURGE_PLEX_CLIENT_ID: REPLACE_WITH_STABLE_CLIENT_ID
       PURGE_PLEX_LIBRARIES: "1,2"
       PURGE_APPROVAL_FILE: /run/secrets/plex-approvals/approvals.json
+      # Optional member management and favorites state.
+      PURGE_STATE_DIR: /data
     volumes:
       - type: bind
         source: /REPLACE_WITH_PRIVATE_APPROVAL_DIRECTORY
         target: /run/secrets/plex-approvals
         read_only: true
+      # Dedicated directory, owned by UID/GID 65532 with mode 0700.
+      - type: bind
+        source: /REPLACE_WITH_PRIVATE_STATE_DIRECTORY
+        target: /data
     networks: [private]
     restart: unless-stopped
 networks:

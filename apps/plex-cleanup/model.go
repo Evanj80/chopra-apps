@@ -45,6 +45,7 @@ type Item struct {
 	Bytes         int64          `json:"bytes"`
 	Files         int            `json:"files"`
 	Stars         []Person       `json:"stars"`
+	KeepBy        []Person       `json:"keepBy"`
 	Resolution    string         `json:"resolution,omitempty"`
 	Codec         string         `json:"codec,omitempty"`
 	Bitrate       int            `json:"bitrate,omitempty"`

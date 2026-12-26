@@ -1335,6 +1335,19 @@ hr {
   flex-wrap: wrap;
   gap: 8px;
 }
+.plex-keep-panel .section-head {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.plex-keep-panel .warning-box:last-child {
+  margin-bottom: 0;
+}
+.plex-keep-panel .warning-box svg {
+  flex-shrink: 0;
+}
+.plex-keep-panel .warning-box p + p {
+  margin-top: 6px;
+}
 @media (min-width: 1500px) {
   .poster-row,
   .poster-grid {
