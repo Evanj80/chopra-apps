@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -55,7 +58,7 @@ type production struct {
 }
 
 func productionConfig() (plexauth.Config, error) {
-	c := plexauth.Config{Origin: os.Getenv("PURGE_ORIGIN"), ServerURL: os.Getenv("PURGE_PLEX_URL"), ServerID: os.Getenv("PURGE_PLEX_SERVER_ID"), ClientID: os.Getenv("PURGE_PLEX_CLIENT_ID"), ApprovalFile: os.Getenv("PURGE_APPROVAL_FILE")}
+	c := plexauth.Config{Origin: os.Getenv("PURGE_ORIGIN"), ServerURL: os.Getenv("PURGE_PLEX_URL"), ServerID: os.Getenv("PURGE_PLEX_SERVER_ID"), ClientID: os.Getenv("PURGE_PLEX_CLIENT_ID"), ApprovalFile: os.Getenv("PURGE_APPROVAL_FILE"), StateDir: os.Getenv("PURGE_STATE_DIR")}
 	for _, id := range strings.Split(os.Getenv("PURGE_PLEX_LIBRARIES"), ",") {
 		id = strings.TrimSpace(id)
 		if id != "" {
@@ -105,7 +108,8 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "Invalid host")
 		return
 	}
-	if r.Method == "POST" && (r.Header.Get("Origin") != p.config.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")) {
+	mediaType, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if r.Method == "POST" && (r.Header.Get("Origin") != p.config.Origin || (r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin") || mediaErr != nil || mediaType != "application/json") {
 		problem(w, 403, "Invalid origin")
 		return
 	}
@@ -133,7 +137,11 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			p.evict(r)
 		}
-		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start"})
+		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start", "memberManagement": p.config.StateDir != ""})
+		return
+	}
+	if r.URL.Path == "/api/members" || r.URL.Path == "/api/access-request" || r.URL.Path == "/api/members/approve" || r.URL.Path == "/api/members/revoke" {
+		p.memberHTTP(w, r)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/auth/") && (r.Method == "GET" || r.Method == "HEAD") {
@@ -267,4 +275,74 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer body.Close()
 	w.Header().Set("Content-Type", ct)
 	_, _ = io.Copy(w, body)
+}
+
+type memberService interface {
+	Members(*http.Request) ([]plexauth.Member, error)
+	RequestAccess(*http.Request) error
+	SetMember(*http.Request, string, string) error
+}
+
+func (p *production) memberHTTP(w http.ResponseWriter, r *http.Request) {
+	svc, ok := p.auth.(memberService)
+	if !ok || p.config.StateDir == "" {
+		problem(w, 404, "Member management unavailable")
+		return
+	}
+	var err error
+	if r.URL.Path == "/api/members" && r.Method == "GET" {
+		var members []plexauth.Member
+		members, err = svc.Members(r)
+		if err == nil {
+			requests := []plexauth.Member{}
+			for _, m := range members {
+				if m.Status == "pending" {
+					requests = append(requests, m)
+				}
+			}
+			respond(w, 200, map[string]any{"members": members, "requests": requests})
+			return
+		}
+	} else if r.Method == "POST" && r.URL.Path != "/api/members" {
+		var input struct {
+			ID string `json:"id"`
+		}
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		d.DisallowUnknownFields()
+		var extra any
+		if d.Decode(&input) != nil || d.Decode(&extra) != io.EOF || (r.URL.Path == "/api/access-request" && input.ID != "") {
+			problem(w, 400, "Invalid member action")
+			return
+		}
+		switch r.URL.Path {
+		case "/api/access-request":
+			err = svc.RequestAccess(r)
+		case "/api/members/approve":
+			err = svc.SetMember(r, input.ID, "approved")
+		case "/api/members/revoke":
+			err = svc.SetMember(r, input.ID, "revoked")
+			if err == nil {
+				p.mu.Lock()
+				clear(p.cache)
+				p.mu.Unlock()
+			}
+		}
+		if err == nil {
+			respond(w, 200, map[string]bool{"ok": true})
+			return
+		}
+	} else {
+		problem(w, 405, "Method not allowed")
+		return
+	}
+	switch {
+	case errors.Is(err, plexauth.ErrAuth):
+		problem(w, 401, "Sign in required")
+	case errors.Is(err, plexauth.ErrForbidden):
+		problem(w, 403, "Owner access required")
+	case errors.Is(err, plexauth.ErrMemberInput):
+		problem(w, 400, "Invalid member action")
+	default:
+		problem(w, 503, "Member state unavailable")
+	}
 }

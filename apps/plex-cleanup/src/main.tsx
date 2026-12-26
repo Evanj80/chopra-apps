@@ -99,7 +99,12 @@ type Item = {
     parts?: number;
   }[];
 };
-type User = Person & { owner: boolean; approved: boolean; eligible: boolean };
+type User = Person & {
+  owner: boolean;
+  approved: boolean;
+  eligible: boolean;
+  accessRequested?: boolean;
+};
 type Session = {
   user: User | null;
   users?: Person[];
@@ -107,6 +112,7 @@ type Session = {
   mode?: string;
   readOnly?: boolean;
   loginUrl?: string;
+  memberManagement?: boolean;
 };
 type Storage = {
   capacity: number;
@@ -208,6 +214,7 @@ const navItems = [
 const ctx = createContext<{
   user: User;
   demo: boolean;
+  memberManagement: boolean;
   artRevision: number;
   items: Item[];
   selected: Set<string>;
@@ -235,9 +242,11 @@ function Logo() {
 function Sidebar({
   user,
   demo,
+  memberManagement,
 }: {
   user: User;
   demo: boolean;
+  memberManagement: boolean;
   storage?: Storage;
 }) {
   return (
@@ -265,18 +274,18 @@ function Sidebar({
             </NavLink>
           ))}
       </nav>
-      {demo && (
+      {(demo || (user.owner && memberManagement)) && (
         <>
           <div className="side-label side-divider">MANAGE</div>
           <nav className="side-nav">
-            <NavLink to="/storage">
+            {demo && <NavLink to="/storage">
               <HardDrive size={20} />
               Storage
-            </NavLink>
-            {user.owner && (
-              <NavLink to="/admin">
+            </NavLink>}
+            {user.owner && (demo || memberManagement) && (
+              <NavLink to={demo ? "/admin" : "/access"}>
                 <ShieldCheck size={20} />
-                Administration
+                {demo ? "Administration" : "Manage access"}
               </NavLink>
             )}
           </nav>
@@ -326,6 +335,7 @@ function Header({ user }: { user: User }) {
       {
         "/storage": "Storage",
         "/admin": "Administration",
+        "/access": "Manage access",
         "/profile": "Profile",
         "/search": "Search",
       } as Record<string, string>
@@ -2171,7 +2181,7 @@ async function forgetSession(qc: QueryClient) {
   if (session) qc.setQueryData(["session"], { ...session, user: null });
 }
 function Profile() {
-  const { user, notify, demo } = useApp(),
+  const { user, notify, demo, memberManagement } = useApp(),
     qc = useQueryClient(),
     navigate = useNavigate();
   return (
@@ -2206,6 +2216,11 @@ function Profile() {
         </button>
       </section>
       <div className="profile-links">
+        {!demo && user.owner && memberManagement && (
+          <Link to="/access" className="outline-btn">
+            <ShieldCheck size={17} /> Manage access
+          </Link>
+        )}
         {demo && (
           <>
             <Link to="/storage" className="outline-btn">
@@ -2256,6 +2271,126 @@ function FixtureSwitch() {
   );
 }
 type Health = { name: string; status: string; detail: string };
+type MemberAccess = {
+  id: string;
+  name: string;
+  status: "pending" | "approved" | "revoked";
+};
+type MembersData = { members: MemberAccess[]; requests: MemberAccess[] };
+function PlexAccessPage() {
+  const { user, notify } = useApp();
+  const qc = useQueryClient();
+  const key = ["plex-members", user.id];
+  const members = useQuery({
+    queryKey: key,
+    queryFn: () => api<MembersData>("/members"),
+    retry: false,
+  });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  async function change(member: MemberAccess, action: "approve" | "revoke") {
+    if (busy) return;
+    setBusy(member.id);
+    try {
+      await api("/members/" + action, { id: member.id });
+      setConfirmId(null);
+      await qc.invalidateQueries({ queryKey: key });
+      notify(action === "approve" ? "Access approved" : "Access revoked");
+    } catch (e) {
+      notify((e as Error).message);
+      await qc.invalidateQueries({ queryKey: key });
+    } finally {
+      setBusy(null);
+    }
+  }
+  const data = members.isError ? undefined : members.data;
+  return (
+    <>
+      <PageHead
+        title="Manage access"
+        sub="Review requests and manage access for verified Plex members."
+      >
+        <button
+          className="outline-btn"
+          disabled={members.isFetching || !!busy}
+          onClick={() => void members.refetch()}
+        >
+          Refresh
+        </button>
+      </PageHead>
+      <div className="access-note">
+        <ShieldCheck size={21} />
+        <p>Members must have current Plex access to this server. Library browsing remains read only.</p>
+      </div>
+      {members.isLoading && <p className="loading">Loading access list…</p>}
+      {members.isError && (
+        <section className="panel" role="alert">
+          <h2>Access list unavailable</h2>
+          <p className="subtle">Check your owner access and try again.</p>
+          <button className="outline-btn" onClick={() => void members.refetch()}>Retry</button>
+        </section>
+      )}
+      {data && (
+        <>
+          <section className="panel access-panel">
+            <div className="section-head">
+              <h2>Access requests</h2>
+              <span className="status">{count(data.requests.length, "pending request")}</span>
+            </div>
+            {data.requests.length ? data.requests.map((member) => (
+              <div className="admin-row access-row" key={member.id}>
+                <div className="access-person">
+                  <span className="avatar">{member.name.slice(0, 1)}</span>
+                  <div><strong>{member.name}</strong><small>Verified Plex member · {member.id}</small></div>
+                </div>
+                <button className="primary-btn" disabled={!!busy}
+                  onClick={() => void change(member, "approve")}>
+                  {busy === member.id ? "Approving…" : "Approve"}
+                </button>
+              </div>
+            )) : <p className="subtle">No pending access requests.</p>}
+          </section>
+          <section className="panel access-panel">
+            <h2>Member access</h2>
+            {data.members.filter((m) => m.status !== "pending").length ?
+              data.members.filter((m) => m.status !== "pending").map((member) => (
+                <div className="access-entry" key={member.id}>
+                  <div className="admin-row access-row">
+                    <div className="access-person">
+                      <span className="avatar">{member.name.slice(0, 1)}</span>
+                      <div><strong>{member.name}</strong><small>{member.id === user.id ? "Owner" : member.status === "approved" ? "Approved" : "Revoked"} · {member.id}</small></div>
+                    </div>
+                    {member.id === user.id ? null : member.status === "approved" ? (
+                      <button className="outline-btn" disabled={!!busy}
+                        onClick={() => setConfirmId(confirmId === member.id ? null : member.id)}>
+                        Revoke
+                      </button>
+                    ) : (
+                      <button className="outline-btn" disabled={!!busy}
+                        onClick={() => void change(member, "approve")}>
+                        {busy === member.id ? "Approving…" : "Approve"}
+                      </button>
+                    )}
+                  </div>
+                  {confirmId === member.id && (
+                    <div className="access-confirm" role="group" aria-label={"Confirm revoking access for " + member.name}>
+                      <p>Revoke workspace access for {member.name}?</p>
+                      <div>
+                        <button className="outline-btn" disabled={!!busy} onClick={() => setConfirmId(null)}>Cancel</button>
+                        <button className="danger-btn" disabled={!!busy} onClick={() => void change(member, "revoke")}>
+                          {busy === member.id ? "Revoking…" : "Confirm revoke"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )) : <p className="subtle">No member access decisions yet.</p>}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
 type AdminData = {
   users: User[];
   requests: User[];
@@ -2413,7 +2548,11 @@ function AccessGate({
             {!real
               ? "Workspace configuration unavailable."
               : session.user
-                ? "Your account does not have access to this library. Ask the workspace owner for approval."
+                ? session.user.eligible && session.memberManagement
+                  ? session.user.accessRequested
+                    ? "Your request is awaiting workspace owner approval."
+                    : "Your Plex membership is verified. Request workspace access to browse the library."
+                  : "Your account does not have access to this library. Ask the workspace owner for approval."
                 : "Sign in with Plex to browse your authorized shared library."}
           </p>
           {real && !session.user && (
@@ -2422,8 +2561,35 @@ function AccessGate({
             </a>
           )}
           {real && session.user && (
+            <>
+              {session.memberManagement && session.user.eligible && (
+                session.user.accessRequested ? (
+                  <span className="access-pending"><Clock3 size={16} /> Request pending</span>
+                ) : (
+                  <button
+                    className="primary-btn"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setMessage("");
+                      try {
+                        await api("/access-request", {});
+                        await qc.invalidateQueries({ queryKey: ["session"] });
+                        setMessage("Access request submitted.");
+                      } catch (e) {
+                        setMessage((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {busy ? "Submitting…" : "Request access"}
+                  </button>
+                )
+              )}
             <button
               className="outline-btn"
+              disabled={busy}
               onClick={async () => {
                 try {
                   await api("/logout", {});
@@ -2436,8 +2602,9 @@ function AccessGate({
             >
               Sign out
             </button>
+            </>
           )}
-          {message && <p role="alert">{message}</p>}
+          {message && <p role="status">{message}</p>}
         </div>
       </main>
     );
@@ -2682,6 +2849,7 @@ function App() {
   const ctxValue = {
     user,
     demo,
+    memberManagement: session.data?.memberManagement === true,
     artRevision: catalog.dataUpdatedAt,
     items,
     selected,
@@ -2694,16 +2862,16 @@ function App() {
   return (
     <ctx.Provider value={ctxValue}>
       <div className="app-shell">
-        <Sidebar user={user} demo={demo} storage={storage.data} />
+        <Sidebar user={user} demo={demo} memberManagement={ctxValue.memberManagement} storage={storage.data} />
         <div className="workspace">
           <Header user={user} />
           <main
             className="main-content"
             key={loc.pathname.split("/")[1] || "home"}
           >
-            {!demo && catalog.isLoading ? (
+            {!demo && !["/access", "/profile"].includes(loc.pathname) && catalog.isLoading ? (
               <p className="loading">Loading library…</p>
-            ) : !demo && catalog.isError ? (
+            ) : !demo && !["/access", "/profile"].includes(loc.pathname) && catalog.isError ? (
               <div className="panel" role="alert">
                 <h2>Library unavailable</h2>
                 <p>Check your Plex access or try again.</p>
@@ -2764,6 +2932,16 @@ function App() {
                   element={demo ? <StoragePage /> : <Link to="/" />}
                 />
                 <Route path="/profile" element={<Profile />} />
+                <Route
+                  path="/access"
+                  element={
+                    !demo && user.owner && ctxValue.memberManagement ? (
+                      <PlexAccessPage />
+                    ) : (
+                      <p>Owner access management is unavailable.</p>
+                    )
+                  }
+                />
                 <Route
                   path="/admin"
                   element={

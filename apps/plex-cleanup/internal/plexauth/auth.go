@@ -24,17 +24,18 @@ import (
 var ErrAuth = errors.New("authentication unavailable")
 
 type Config struct {
-	Origin, ServerURL, ServerID, ClientID, ApprovalFile string
-	Libraries                                           []string
+	Origin, ServerURL, ServerID, ClientID, ApprovalFile, StateDir string
+	Libraries                                                     []string
 }
 type Identity struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Owner       bool     `json:"owner"`
-	Approved    bool     `json:"approved"`
-	Eligible    bool     `json:"eligible"`
-	Sections    []string `json:"-"`
-	ServerToken string   `json:"-"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Owner           bool     `json:"owner"`
+	Approved        bool     `json:"approved"`
+	Eligible        bool     `json:"eligible"`
+	AccessRequested bool     `json:"accessRequested"`
+	Sections        []string `json:"-"`
+	ServerToken     string   `json:"-"`
 }
 type approvals struct {
 	Owner    string   `json:"ownerId"`
@@ -69,6 +70,7 @@ type Auth struct {
 	verifySlots  chan struct{}
 	requestSlots chan struct{}
 	flights      map[string]*flight
+	store        *memberStore
 }
 
 func random() string {
@@ -120,7 +122,14 @@ func New(c Config, client *http.Client) (*Auth, error) {
 	if cp.Timeout == 0 {
 		cp.Timeout = 8 * time.Second
 	}
-	return &Auth{cfg: c, client: &cp, api: "https://plex.tv", pending: map[string]pending{}, sessions: map[string]session{}, rates: map[string]rate{}, verifySlots: make(chan struct{}, 4), requestSlots: make(chan struct{}, 8), flights: map[string]*flight{}}, nil
+	var store *memberStore
+	if c.StateDir != "" {
+		store, e = openMemberStore(c.StateDir)
+		if e != nil {
+			return nil, ErrAuth
+		}
+	}
+	return &Auth{store: store, cfg: c, client: &cp, api: "https://plex.tv", pending: map[string]pending{}, sessions: map[string]session{}, rates: map[string]rate{}, verifySlots: make(chan struct{}, 4), requestSlots: make(chan struct{}, 8), flights: map[string]*flight{}}, nil
 }
 func validID(s string) bool {
 	if len(s) == 0 || len(s) > 19 || s[0] == '0' {
@@ -409,12 +418,7 @@ func (a *Auth) verify(ctx context.Context, token string) (Identity, error) {
 		return none, ErrAuth
 	}
 	id := fmt.Sprint(u.ID)
-	approved := false
-	for _, v := range approval.Approved {
-		if v == id {
-			approved = true
-		}
-	}
+
 	name := u.Title
 	if name == "" {
 		name = u.Username
@@ -422,7 +426,7 @@ func (a *Auth) verify(ctx context.Context, token string) (Identity, error) {
 	if name == "" {
 		name = "Plex member"
 	}
-	return Identity{ID: id, Name: name, Owner: id == approval.Owner, Approved: approved, Eligible: true, Sections: ids, ServerToken: serverToken}, nil
+	return a.applyApproval(Identity{ID: id, Name: name, Eligible: true, Sections: ids, ServerToken: serverToken}, approval), nil
 }
 
 // Check verifies membership for each request. Concurrent checks for the same
@@ -488,14 +492,7 @@ func (a *Auth) checkedApproval(key string) (Identity, error) {
 		return none, ErrAuth
 	}
 	id := s.Identity
-	id.Owner = id.ID == approval.Owner
-	id.Approved = false
-	for _, v := range approval.Approved {
-		if v == id.ID {
-			id.Approved = true
-			break
-		}
-	}
+	id = a.applyApproval(id, approval)
 	if s.Identity.Approved && !id.Approved {
 		delete(a.sessions, key)
 		return none, ErrAuth

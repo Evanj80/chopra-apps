@@ -28,6 +28,10 @@ try {
     context.setDefaultTimeout(60000);
     let state = "signed-out";
     const calls = [];
+    const access = [
+      { id: "synthetic-request", name: "Requested member", status: "pending" },
+      { id: "synthetic-approved", name: "Approved member", status: "approved" },
+    ];
     const items = Array.from({ length: 5000 }, (_, i) => ({
       id: String(i + 1),
       title:
@@ -51,17 +55,41 @@ try {
           state === "signed-out"
             ? null
             : {
-                id: "synthetic-user",
-                name: "Test member",
-                owner: false,
+                id: state === "owner" ? "synthetic-owner" : "synthetic-user",
+                name: state === "owner" ? "Test owner" : "Test member",
+                owner: state === "owner",
                 eligible: true,
-                approved: state !== "restricted",
+                approved: !["restricted", "requestable", "pending"].includes(state),
+                accessRequested: state === "pending",
               };
         if (state === "unknown")
           return route.fulfill({ json: { user, fixture: false } });
         return route.fulfill({
-          json: { user, fixture: false, mode: "plex", readOnly: true },
+          json: {
+            user, fixture: false, mode: "plex", readOnly: true,
+            memberManagement: state !== "restricted",
+          },
         });
+      }
+      if (url.pathname === "/api/access-request") {
+        assert.equal(route.request().method(), "POST");
+        assert.equal(state, "requestable");
+        state = "pending";
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (url.pathname === "/api/members") {
+        assert.equal(state, "owner");
+        return route.fulfill({
+          json: { members: access, requests: access.filter((m) => m.status === "pending") },
+        });
+      }
+      if (["/api/members/approve", "/api/members/revoke"].includes(url.pathname)) {
+        assert.equal(state, "owner");
+        assert.equal(route.request().method(), "POST");
+        const member = access.find((m) => m.id === route.request().postDataJSON().id);
+        assert(member);
+        member.status = url.pathname.endsWith("/approve") ? "approved" : "revoked";
+        return route.fulfill({ json: { ok: true } });
       }
       if (url.pathname === "/api/catalog") {
         if (state === "failure")
@@ -69,8 +97,8 @@ try {
             status: 403,
             json: { error: "Access denied" },
           });
-        assert.equal(state, "approved", "catalog requested without approval");
-        return route.fulfill({ json: { items } });
+        assert(["approved", "owner"].includes(state), "catalog requested without approval");
+        return route.fulfill({ json: { items: state === "owner" ? [] : items } });
       }
       if (url.pathname === "/api/logout" && route.request().method() === "POST") {
         state = "signed-out";
@@ -98,12 +126,35 @@ try {
     await page.reload();
     await page.getByRole("heading", { name: "Access required" }).waitFor();
     assert(!calls.includes("/api/catalog"));
+    assert.equal(await page.getByRole("button", { name: "Request access" }).count(), 0);
+    state = "requestable";
+    await page.reload();
+    await page.getByRole("button", { name: "Request access" }).click();
+    await page.getByText("Request pending", { exact: true }).waitFor();
+    assert(!calls.includes("/api/catalog"));
+    await page.reload();
+    await page.getByText("Request pending", { exact: true }).waitFor();
+    state = "owner";
+    await page.reload();
+    await page.getByRole("link", { name: "Profile for Test owner" }).click();
+    await page.locator(".profile-links").getByRole("link", { name: "Manage access" }).click();
+    await page.getByRole("heading", { name: "Manage access" }).waitFor();
+    const requestRow = page.locator(".access-row").filter({ hasText: "Requested member" });
+    await requestRow.getByRole("button", { name: "Approve" }).click();
+    await page.getByText("No pending access requests.").waitFor();
+    await requestRow.getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await requestRow.getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("button", { name: "Confirm revoke" }).click();
+    await requestRow.getByText("Revoked", { exact: true }).waitFor();
+    await requestRow.getByRole("button", { name: "Approve" }).click();
+    await requestRow.getByText("Approved", { exact: true }).waitFor();
     state = "unknown";
     await page.reload();
     await page.getByText("Workspace configuration unavailable.").waitFor();
     assert(!calls.includes("/api/catalog"));
     state = "approved";
-    await page.reload();
+    await page.goto(origin);
     await page.getByRole("heading", { name: "Library overview" }).waitFor();
     await page
       .getByRole("link", { name: "Movies", exact: true })

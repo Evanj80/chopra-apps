@@ -1269,6 +1269,72 @@ hr {
 .mobile-nav {
   display: none;
 }
+.access-note,
+.access-pending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.access-note {
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.access-note svg {
+  flex-shrink: 0;
+}
+.access-note p {
+  color: var(--muted);
+  line-height: 1.45;
+}
+.access-pending {
+  display: inline-flex;
+  padding: 10px 12px;
+  font-weight: 600;
+}
+.access-panel > h2,
+.access-panel > .section-head {
+  margin-bottom: 10px;
+}
+.access-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.access-person > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.access-person small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.access-row:last-child,
+.access-entry:last-child .access-row {
+  border-bottom: 0;
+}
+.access-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+}
+.access-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 @media (min-width: 1500px) {
   .poster-row,
   .poster-grid {
