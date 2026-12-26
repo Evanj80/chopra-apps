@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "application": {
+    "instances": 1,
+    "network": "isolated",
+    "published_ports": [],
+    "read_only": true,
+    "non_root": true,
+    "drop_all_capabilities": true,
+    "no_new_privileges": true,
+    "writable_mounts": ["state"],
+    "media_mount": false,
+    "docker_socket": false
+  },
+  "networks": {
+    "isolated": {"internal": true}
+  },
+  "dependencies": {
+    "plex": {"network": "isolated", "verified": false},
+    "radarr": {"network": "isolated", "verified": false},
+    "sonarr": {"network": "isolated", "verified": false},
+    "overseerr": {"network": "isolated", "verified": false}
+  },
+  "state": {"durable_local_storage_verified": false, "backup_verified": false},
+  "ingress": {"enabled": false, "private_proxy_verified": false}
+}

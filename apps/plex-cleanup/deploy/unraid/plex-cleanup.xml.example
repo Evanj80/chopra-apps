@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>plex-cleanup</Name>
+  <Repository>PRIVATE_REGISTRY/plex-cleanup@sha256:REPLACE_WITH_VERIFIED_DIGEST</Repository>
+  <Network>REPLACE_WITH_PRIVATE_NETWORK</Network>
+  <MyIP/>
+  <Privileged>false</Privileged>
+  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65532:65532 --pids-limit=128 --memory=256m --cpus=1</ExtraParams>
+  <PostArgs/>
+  <Overview>Private Plex catalog. Read-only integration. No published ports.</Overview>
+  <Config Name="Mode" Target="PURGE_MODE" Type="Variable" Default="plex" Mode="" Description="" Display="advanced" Required="true" Mask="false">plex</Config>
+  <Config Name="Listen address" Target="PURGE_ADDR" Type="Variable" Default="0.0.0.0:8788" Mode="" Description="" Display="advanced" Required="true" Mask="false">0.0.0.0:8788</Config>
+  <Config Name="Origin" Target="PURGE_ORIGIN" Type="Variable" Default="" Mode="" Description="Private HTTPS origin" Display="always" Required="true" Mask="false"/>
+  <Config Name="Plex URL" Target="PURGE_PLEX_URL" Type="Variable" Default="" Mode="" Description="Private Plex server URL" Display="always" Required="true" Mask="false"/>
+  <Config Name="Plex server ID" Target="PURGE_PLEX_SERVER_ID" Type="Variable" Default="" Mode="" Description="Verified machine ID" Display="always" Required="true" Mask="false"/>
+  <Config Name="Plex client ID" Target="PURGE_PLEX_CLIENT_ID" Type="Variable" Default="" Mode="" Description="Stable application ID" Display="always" Required="true" Mask="false"/>
+  <Config Name="Allowed sections" Target="PURGE_PLEX_LIBRARIES" Type="Variable" Default="" Mode="" Description="Comma-separated section IDs" Display="always" Required="true" Mask="false"/>
+  <Config Name="Approval file" Target="/run/secrets/plex-approvals" Type="Path" Default="" Mode="ro" Description="Private directory containing approvals.json readable only by container UID 65532" Display="always" Required="true" Mask="false"/>
+  <Config Name="Approval file location" Target="PURGE_APPROVAL_FILE" Type="Variable" Default="/run/secrets/plex-approvals/approvals.json" Mode="" Description="" Display="advanced" Required="true" Mask="false">/run/secrets/plex-approvals/approvals.json</Config>
+</Container>

@@ -1,0 +1,32 @@
+# Private deployment example. Replace placeholders locally after review.
+# The external network must reach Plex and SWAG without exposing the backend.
+services:
+  plex-cleanup:
+    image: PRIVATE_REGISTRY/plex-cleanup@sha256:REPLACE_WITH_VERIFIED_DIGEST
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      PURGE_MODE: plex
+      PURGE_ADDR: 0.0.0.0:8788
+      PURGE_ORIGIN: https://plexpurge.example.invalid
+      PURGE_PLEX_URL: http://PLEX_PRIVATE_HOST:32400
+      PURGE_PLEX_SERVER_ID: REPLACE_WITH_MACHINE_ID
+      PURGE_PLEX_CLIENT_ID: REPLACE_WITH_STABLE_CLIENT_ID
+      PURGE_PLEX_LIBRARIES: "1,2"
+      PURGE_APPROVAL_FILE: /run/secrets/plex-approvals/approvals.json
+    volumes:
+      - type: bind
+        source: /REPLACE_WITH_PRIVATE_APPROVAL_DIRECTORY
+        target: /run/secrets/plex-approvals
+        read_only: true
+    networks: [private]
+    restart: unless-stopped
+networks:
+  private:
+    external: true
+    name: REPLACE_WITH_PRIVATE_NETWORK

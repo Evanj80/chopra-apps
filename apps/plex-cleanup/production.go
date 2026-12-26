@@ -1,0 +1,270 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"chopra/plex-cleanup/internal/plex"
+	"chopra/plex-cleanup/internal/plexauth"
+)
+
+type authService interface {
+	Start(http.ResponseWriter, *http.Request)
+	Callback(http.ResponseWriter, *http.Request)
+	Logout(http.ResponseWriter, *http.Request)
+	Check(*http.Request) (plexauth.Identity, error)
+	CheckArtwork(*http.Request) (plexauth.Identity, error)
+}
+type catalogCache struct {
+	client   *plex.Client
+	token    string
+	sections []string
+	expires  time.Time
+	items    int
+}
+
+const maxCatalogSessions = 16
+const maxCachedItems = 65000
+
+// Hold slots through response encoding and streaming to bound aggregate memory.
+var productionCatalogSlots = make(chan struct{}, 1)
+var productionArtworkSlots = make(chan struct{}, 2)
+
+func (p *production) pruneCacheLocked(now time.Time) {
+	for key, cached := range p.cache {
+		if !now.Before(cached.expires) {
+			delete(p.cache, key)
+		}
+	}
+}
+
+type production struct {
+	auth   authService
+	config plexauth.Config
+	client *http.Client
+	mu     sync.Mutex
+	cache  map[string]catalogCache
+}
+
+func productionConfig() (plexauth.Config, error) {
+	c := plexauth.Config{Origin: os.Getenv("PURGE_ORIGIN"), ServerURL: os.Getenv("PURGE_PLEX_URL"), ServerID: os.Getenv("PURGE_PLEX_SERVER_ID"), ClientID: os.Getenv("PURGE_PLEX_CLIENT_ID"), ApprovalFile: os.Getenv("PURGE_APPROVAL_FILE")}
+	for _, id := range strings.Split(os.Getenv("PURGE_PLEX_LIBRARIES"), ",") {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			for _, r := range id {
+				if r < '0' || r > '9' {
+					return c, fmt.Errorf("invalid library IDs")
+				}
+			}
+			c.Libraries = append(c.Libraries, id)
+		}
+	}
+	return c, nil
+}
+func newProduction() (*production, error) {
+	c, e := productionConfig()
+	if e != nil {
+		return nil, e
+	}
+	a, e := plexauth.New(c, nil)
+	if e != nil {
+		return nil, e
+	}
+	// Validate catalog configuration without using a shared credential.
+	if _, e = plex.New(c.ServerURL, "configuration-check", c.Libraries, nil); e != nil {
+		return nil, e
+	}
+	return &production{auth: a, config: c, cache: map[string]catalogCache{}}, nil
+}
+func (p *production) evict(r *http.Request) {
+	if c, e := r.Cookie("purge_session"); e == nil {
+		p.mu.Lock()
+		delete(p.cache, c.Value)
+		p.mu.Unlock()
+	}
+}
+func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
+	origin, _ := url.Parse(p.config.Origin)
+	if r.Host != origin.Host {
+		problem(w, 403, "Invalid host")
+		return
+	}
+	if r.Method == "POST" && (r.Header.Get("Origin") != p.config.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")) {
+		problem(w, 403, "Invalid origin")
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/auth/start" {
+		p.auth.Start(w, r)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/auth/callback" {
+		p.auth.Callback(w, r)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/logout" {
+		p.evict(r)
+		p.auth.Logout(w, r)
+		respond(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/api/session" {
+		var user any
+		if u, e := p.auth.Check(r); e == nil {
+			user = u
+			if !u.Approved || !u.Eligible {
+				p.evict(r)
+			}
+		} else {
+			p.evict(r)
+		}
+		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start"})
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/auth/") && (r.Method == "GET" || r.Method == "HEAD") {
+		(&Service{}).static(w, r)
+		return
+	}
+	if r.Method != "GET" || (r.URL.Path != "/api/catalog" && !strings.HasPrefix(r.URL.Path, "/api/art/")) {
+		problem(w, 404, "Read-only service")
+		return
+	}
+	var u plexauth.Identity
+	var e error
+	art := strings.HasPrefix(r.URL.Path, "/api/art/")
+	if art {
+		select {
+		case productionArtworkSlots <- struct{}{}:
+			defer func() { <-productionArtworkSlots }()
+		case <-r.Context().Done():
+			problem(w, 503, "Artwork busy")
+			return
+		}
+		u, e = p.auth.CheckArtwork(r)
+	} else {
+		u, e = p.auth.Check(r)
+	}
+	if e != nil {
+		p.evict(r)
+		problem(w, 401, "Sign in required")
+		return
+	}
+	if !u.Approved || !u.Eligible {
+		p.evict(r)
+		problem(w, 403, "Approval required")
+		return
+	}
+	key := ""
+	if c, err := r.Cookie("purge_session"); err == nil {
+		key = c.Value
+	}
+	if !art {
+		select {
+		case productionCatalogSlots <- struct{}{}:
+			defer func() { <-productionCatalogSlots }()
+		default:
+			problem(w, 503, "Catalog busy")
+			return
+		}
+		client, err := plex.New(p.config.ServerURL, u.ServerToken, p.config.Libraries, p.client)
+		if err != nil {
+			problem(w, 503, "Catalog unavailable")
+			return
+		}
+		items, err := client.Catalog(r.Context(), u.Sections)
+		if err != nil {
+			problem(w, 503, "Catalog unavailable")
+			return
+		}
+		if key != "" {
+			p.mu.Lock()
+			if p.cache == nil {
+				p.cache = map[string]catalogCache{}
+			}
+			now := time.Now()
+			p.pruneCacheLocked(now)
+			count := 0
+			for k, cached := range p.cache {
+				if k != key {
+					count += cached.items
+				}
+			}
+			_, exists := p.cache[key]
+			if (!exists && len(p.cache) >= maxCatalogSessions) || count+len(items) > maxCachedItems {
+				p.mu.Unlock()
+				problem(w, 503, "Catalog cache at capacity")
+				return
+			}
+			p.cache[key] = catalogCache{client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items)}
+			p.mu.Unlock()
+		}
+		out := []Item{}
+		for _, v := range items {
+			typ := v.Type
+			if typ == "show" {
+				typ = "series"
+			}
+			item := Item{ID: v.Key, Title: v.Title, Year: v.Year, Type: typ, ParentID: v.ParentKey, Summary: v.Summary, Genres: v.Genres, Stars: []Person{}, Managed: false, Blocked: "Read-only catalog"}
+			item.Bytes = v.Bytes
+			item.Files = v.Files
+			item.Resolution = v.Resolution
+			item.Codec = v.Codec
+			item.Bitrate = v.Bitrate
+			item.Audio = v.Audio
+			item.Languages = v.Languages
+			item.AddedAt = v.AddedAt
+			for _, version := range v.MediaVersions {
+				item.MediaVersions = append(item.MediaVersions, MediaVersion(version))
+			}
+			if v.Duration > 0 {
+				item.Runtime = int(v.Duration / 60000)
+			}
+			if v.HasPoster {
+				item.Poster = "/api/art/" + v.Key + "/poster"
+			}
+			if v.HasBackdrop {
+				item.Backdrop = "/api/art/" + v.Key + "/backdrop"
+			}
+			out = append(out, item)
+		}
+		respond(w, 200, map[string]any{"items": out})
+		return
+	}
+	p.mu.Lock()
+	p.pruneCacheLocked(time.Now())
+	cached := p.cache[key]
+	p.mu.Unlock()
+	if key == "" || cached.client == nil || time.Now().After(cached.expires) || cached.token != u.ServerToken || !slices.Equal(cached.sections, u.Sections) {
+		problem(w, 404, "Artwork unavailable")
+		return
+	}
+	client := cached.client
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/art/"), "/")
+	if len(parts) != 2 {
+		problem(w, 404, "Artwork unavailable")
+		return
+	}
+	body, ct, e := client.Artwork(r.Context(), u.Sections, parts[0], parts[1])
+	if e != nil {
+		problem(w, 404, "Artwork unavailable")
+		return
+	}
+	defer body.Close()
+	w.Header().Set("Content-Type", ct)
+	_, _ = io.Copy(w, body)
+}

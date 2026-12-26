@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Browser-only checks. Every service response is synthetic and local.
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import assert from "node:assert/strict";
+
+const server = await createServer({
+  server: { host: "127.0.0.1", port: 4178, strictPort: true, hmr: false },
+});
+await server.listen();
+const origin = "http://127.0.0.1:4178";
+let browser;
+try {
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.CHROME_EXECUTABLE
+      ? { executablePath: process.env.CHROME_EXECUTABLE }
+      : {}),
+  });
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    const context = await browser.newContext({
+      viewport,
+      reducedMotion: "reduce",
+    });
+    context.setDefaultTimeout(60000);
+    let state = "signed-out";
+    const calls = [];
+    const items = Array.from({ length: 5000 }, (_, i) => ({
+      id: String(i + 1),
+      title:
+        i === 4999
+          ? "Distant Horizon"
+          : "Synthetic Title " + String(i).padStart(4, "0"),
+      year: 2020,
+      type: "movie",
+      summary: i === 4999 ? "<img src=x onerror=alert(1)>" : "Synthetic synopsis.",
+      genres: ["Drama"],
+      poster: i === 4999 ? "javascript:alert(1)" : "/api/art/" + (i + 1) + "/poster",
+      backdrop: "/api/art/" + (i + 1) + "/backdrop",
+    }));
+    await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (!url.pathname.startsWith("/api/")) return route.continue();
+      calls.push(url.pathname);
+      if (url.pathname === "/api/session") {
+        const user =
+          state === "signed-out"
+            ? null
+            : {
+                id: "synthetic-user",
+                name: "Test member",
+                owner: false,
+                eligible: true,
+                approved: state !== "restricted",
+              };
+        if (state === "unknown")
+          return route.fulfill({ json: { user, fixture: false } });
+        return route.fulfill({
+          json: { user, fixture: false, mode: "plex", readOnly: true },
+        });
+      }
+      if (url.pathname === "/api/catalog") {
+        if (state === "failure")
+          return route.fulfill({
+            status: 403,
+            json: { error: "Access denied" },
+          });
+        assert.equal(state, "approved", "catalog requested without approval");
+        return route.fulfill({ json: { items } });
+      }
+      if (url.pathname === "/api/logout" && route.request().method() === "POST") {
+        state = "signed-out";
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (/^\/api\/art\/\d+\/(poster|backdrop)$/.test(url.pathname)) {
+        // Force one failure to exercise the in-place artwork fallback.
+        if (url.pathname === "/api/art/2/poster")
+          return route.fulfill({ status: 404 });
+        return route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#345"/></svg>',
+        });
+      }
+      throw new Error("Unexpected API call " + url.pathname);
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(origin);
+    await page.getByRole("link", { name: "Sign in with Plex" }).waitFor();
+    assert(!calls.includes("/api/catalog"));
+    assert.equal(await page.getByText("Fixture accounts").count(), 0);
+    state = "restricted";
+    await page.reload();
+    await page.getByRole("heading", { name: "Access required" }).waitFor();
+    assert(!calls.includes("/api/catalog"));
+    state = "unknown";
+    await page.reload();
+    await page.getByText("Workspace configuration unavailable.").waitFor();
+    assert(!calls.includes("/api/catalog"));
+    state = "approved";
+    await page.reload();
+    await page.getByRole("heading", { name: "Library overview" }).waitFor();
+    await page
+      .getByRole("link", { name: "Movies", exact: true })
+      .first()
+      .click();
+    await page.getByText("5000 titles").waitFor();
+    assert(
+      (await page.locator(".poster-wrap").count()) <= 120,
+      "unbounded initial grid",
+    );
+    assert.equal(
+      await page.locator('img[loading="lazy"]').count(),
+      await page.locator(".plex-art").count(),
+    );
+    await page.getByLabel("Artwork unavailable").first().waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: /delete|select|star/i }).count(),
+      0,
+    );
+    await page
+      .getByRole("textbox", { name: "Search library" })
+      .fill("Distant Horizon");
+    await page.getByRole("textbox", { name: "Search library" }).press("Enter");
+    await page.getByRole("link", { name: "Distant Horizon" }).click();
+    await page.getByRole("heading", { name: "Distant Horizon" }).waitFor();
+    await page.getByText("<img src=x onerror=alert(1)>", { exact: true }).waitFor();
+    assert.equal(await page.locator('img[src^="javascript:"]').count(), 0);
+    assert.equal(
+      await page.getByRole("button", { name: /delete|star/i }).count(),
+      0,
+    );
+    await page.goto(origin);
+    await page.getByRole("button", { name: "Refresh library" }).waitFor();
+    state = "failure";
+    await page.getByRole("button", { name: "Refresh library" }).click();
+    await page
+      .getByRole("heading", { name: "Library unavailable" })
+      .waitFor({ timeout: 60000 });
+    assert.equal(
+      await page.getByText("Synthetic Title 0000").count(),
+      0,
+      "stale catalog visible after denial",
+    );
+    state = "approved";
+    await page.reload();
+    await page.getByRole("heading", { name: "Library overview" }).waitFor();
+    await page.getByRole("link", { name: "Profile for Test member" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("link", { name: "Sign in with Plex" }).waitFor();
+    assert.equal(await page.getByText("Synthetic Title 0000").count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log("Live-mode synthetic smoke passed at " + viewport.width + "px");
+  }
+} finally {
+  await browser?.close();
+  await server.close();
+}

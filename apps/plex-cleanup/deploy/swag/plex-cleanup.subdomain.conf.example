@@ -1,0 +1,34 @@
+# Example only. Review private network routing and TLS before enabling.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name plexpurge.example.invalid;
+
+    include /config/nginx/ssl.conf;
+    # Authentication callbacks contain sensitive state in their query.
+    access_log off;
+    error_log /dev/null;
+
+    # Verify private routing, firewall rules and the real client IP before
+    # adding specific operator-approved addresses. Public forwarding must be blocked.
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+
+    # Resolve at request time so an absent backend cannot block nginx reload.
+    resolver 127.0.0.11 valid=30s ipv6=off;
+    set $plex_cleanup_upstream plex-cleanup:8788;
+
+    location / {
+        proxy_pass http://$plex_cleanup_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_cache off;
+        add_header Cache-Control "private, no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+}
