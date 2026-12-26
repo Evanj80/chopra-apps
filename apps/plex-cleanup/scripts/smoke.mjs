@@ -47,10 +47,13 @@ try {
     await page.getByRole('link', { name: /Interstellar/i }).first().click();
     await page.getByRole('button', { name: /^Star$/ }).waitFor();
     await page.getByRole('button', { name: /^Delete$/ }).click();
-    await page.getByRole('dialog', { name: /Review removal/i }).waitFor();
-    await page.getByRole('button', { name: /Start 60-second window/i }).click();
-    await page.getByRole('link', { name: 'Activity', exact: true }).first().click();
+    const review = page.getByRole('dialog', { name: /Review removal/i });
+    await review.waitFor();
+    await review.getByRole('button', { name: /Start 60-second window/i }).click();
+    await page.waitForURL('**/activity');
+    await page.getByText(/Removal pending/).waitFor();
     await page.getByRole('button', { name: /^Cancel$/ }).first().click();
+    await page.getByText('Removal cancelled', { exact: true }).waitFor();
     assert.deepEqual(errors, [], name + ' page errors');
     await context.close();
     console.log(name + ' smoke passed');
