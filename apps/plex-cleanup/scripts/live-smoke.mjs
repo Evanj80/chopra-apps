@@ -146,9 +146,10 @@ try {
     await page.getByRole("button", { name: "Cancel" }).click();
     await requestRow.getByRole("button", { name: "Revoke" }).click();
     await page.getByRole("button", { name: "Confirm revoke" }).click();
-    await requestRow.getByText("Revoked", { exact: true }).waitFor();
+    await requestRow.getByText(/^Revoked · /).waitFor();
     await requestRow.getByRole("button", { name: "Approve" }).click();
-    await requestRow.getByText("Approved", { exact: true }).waitFor();
+    await requestRow.getByText(/^Approved · /).waitFor();
+    calls.length = 0;
     state = "unknown";
     await page.reload();
     await page.getByText("Workspace configuration unavailable.").waitFor();
