@@ -1557,6 +1557,7 @@ function Dialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
@@ -1568,6 +1569,7 @@ function Dialog({
     <dialog
       ref={ref}
       className="dialog"
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -1577,7 +1579,7 @@ function Dialog({
       }}
     >
       <div className="dialog-head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button
           className="icon-btn"
           aria-label="Close dialog"
