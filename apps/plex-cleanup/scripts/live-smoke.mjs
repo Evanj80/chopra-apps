@@ -212,7 +212,7 @@ try {
             json: { error: "Access denied" },
           });
         assert(["approved", "owner", "keeps"].includes(state), "catalog requested without approval");
-        return route.fulfill({ json: { items: state === "owner" ? [] : state === "keeps" ? [...items, related] : items } });
+        return route.fulfill({ json: { disk:{total:1000,used:750,saved:100,requested:25,overlap:5,marksKnown:true},items: state === "owner" ? [] : state === "keeps" ? [...items, related] : items } });
       }
       if (url.pathname === "/api/logout" && route.request().method() === "POST") {
         state = "signed-out";
@@ -342,6 +342,8 @@ try {
     await page.getByText("5000 titles").waitFor();
     removalOn = true;
     await page.goto(origin + "/insights");
+    await page.getByRole("meter",{name:"Media storage used"}).waitFor();
+    await page.getByText(/5 B in red also has a keep mark/).waitFor();
     await page.locator(".insight-row").getByText("Distant Horizon").waitFor();
     await page.getByRole("button",{name:/Unwatched over 6 months/}).waitFor();
     assert.equal(await page.locator(".insight-choices button").count(),3);

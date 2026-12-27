@@ -249,6 +249,7 @@ const ctx = createContext<{
   keepEnabled: boolean;
   removalEnabled: boolean;
   executionEnabled: boolean;
+  disk?:DiskUsage|null;
   artRevision: number;
   items: Item[];
   selected: Set<string>;
@@ -548,6 +549,87 @@ function PlexArt({ item, wide = false }: { item: Item; wide?: boolean }) {
     />
   );
 }
+type DiskUsage = {
+  total: number;
+  used: number;
+  saved: number;
+  requested: number;
+  overlap: number;
+  marksKnown: boolean;
+};
+
+function CapacityBar() {
+  const { disk } = useApp();
+  if (!disk || disk.total <= 0) return null;
+  const { total, used, saved, requested, marksKnown, overlap } = disk;
+  const percent = (100 * used) / total;
+  const usage =
+    percent.toLocaleString(undefined, { maximumFractionDigits: 1 }) + "%";
+  const showMarks = marksKnown && saved + requested <= used;
+  const sections = [
+    {
+      label: "Marked to keep",
+      size: showMarks ? saved : 0,
+      color: "var(--accent)",
+    },
+    {
+      label: "Removal requested",
+      size: showMarks ? requested : 0,
+      color: "var(--danger)",
+    },
+    {
+      label: showMarks ? "Other used" : "Used",
+      size: showMarks ? used - saved - requested : used,
+      color: "#8999b4",
+    },
+    { label: "Free", size: total - used, color: "var(--surface-3)" },
+  ];
+  return (
+    <section className="panel capacity" aria-label="Media storage">
+      <div className="capacity-head">
+        <h2>Media storage</h2>
+        <span>
+          <strong>{usage} full</strong> · {bytes(used)} of {bytes(total)}
+        </span>
+      </div>
+      <div
+        className="capacity-track"
+        role="meter"
+        aria-label="Media storage used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={usage + " full"}
+      >
+        {sections.map((s) => (
+          <span
+            key={s.label}
+            style={{
+              width: (100 * s.size) / total + "%",
+              backgroundColor: s.color,
+            }}
+          />
+        ))}
+      </div>
+      <div className="capacity-key">
+        {sections.slice(showMarks ? 0 : 2).map((s) => (
+          <span key={s.label}>
+            <i style={{ backgroundColor: s.color }} />
+            {s.label} <b>{bytes(s.size)}</b>
+          </span>
+        ))}
+      </div>
+      <p>
+        {showMarks
+          ? "Marks use estimated file sizes from your accessible libraries. Removal requests still occupy space."
+          : "Disk usage is available, but marked file sizes could not be reconciled."}
+        {showMarks &&
+          overlap > 0 &&
+          " " + bytes(overlap) + " in red also has a keep mark."}
+      </p>
+    </section>
+  );
+}
 function PlexHome() {
   const { items, user, removalEnabled } = useApp();
   const qc = useQueryClient();
@@ -571,6 +653,7 @@ function PlexHome() {
           </button>
         </div>
       </PageHead>
+      <CapacityBar/>
       {removalEnabled && <RemovalSummary />}
       {feature && (
         <section className="spotlight">
@@ -684,6 +767,7 @@ function Insights({ unique }: { unique?: number | null }) {
         title="Insights"
         sub="Movies and series in your Plex library. Each series counts once."
       />
+      <CapacityBar/>
       <div className="insight-grid">
         {metrics.map(([label, value, caption]) => (
           <div className="panel" key={label}>
@@ -3372,7 +3456,7 @@ function App() {
       if(plex && owner && ["/","/movies"].includes(loc.pathname) &&
          !qc.getQueryData(["catalog",owner]) && firstMovies?.owner!==owner){
         try{
-          const early=await api<{items:Item[];partial?:boolean;uniqueViewers?:number|null}>("/catalog?view=movies",undefined,signal);
+          const early=await api<{items:Item[];partial?:boolean;uniqueViewers?:number|null;disk?:DiskUsage|null}>("/catalog?view=movies",undefined,signal);
           if(!early.partial)return early;
           if(!signal.aborted && activeIdentity.current===owner && early.items.length)
             setFirstMovies({owner,items:early.items});
@@ -3380,7 +3464,7 @@ function App() {
           if(signal.aborted || (error instanceof ApiError && [401,403].includes(error.status)))throw error;
         }
       }
-      const full=await api<{items:Item[];uniqueViewers?:number|null}>("/catalog",undefined,signal);
+      const full=await api<{items:Item[];uniqueViewers?:number|null;disk?:DiskUsage|null}>("/catalog",undefined,signal);
       if(!signal.aborted && activeIdentity.current===owner)setFirstMovies(null);
       return full;
     },
@@ -3536,6 +3620,7 @@ function App() {
     keepEnabled: session.data?.keepEnabled === true && !demo,
     removalEnabled,
     executionEnabled,
+    disk:catalog.data?.disk,
     artRevision: catalog.dataUpdatedAt,
     items,
     selected,

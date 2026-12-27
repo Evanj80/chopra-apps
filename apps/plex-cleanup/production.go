@@ -332,7 +332,7 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		unique := p.insights.apply(r.Context(), p.managers, items, out, u.ID)
-		respond(w, 200, map[string]any{"items": out, "uniqueViewers": unique})
+		respond(w, 200, map[string]any{"items": out, "uniqueViewers": unique, "disk": p.capacity(u, items, keeps)})
 		return
 	}
 	p.mu.Lock()

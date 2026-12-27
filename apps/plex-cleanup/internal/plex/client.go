@@ -48,18 +48,19 @@ type MediaVersion struct {
 	Parts      int      `json:"parts,omitempty"`
 }
 type Item struct {
-	ViewCount     int            `json:"-"`
-	LastViewed    int64          `json:"-"`
-	External      []string       `json:"-"`
-	Bytes         int64          `json:"bytes,omitempty"`
-	Files         int            `json:"files,omitempty"`
-	Resolution    string         `json:"resolution,omitempty"`
-	Codec         string         `json:"codec,omitempty"`
-	Bitrate       int            `json:"bitrate,omitempty"`
-	Audio         []string       `json:"audio,omitempty"`
-	Languages     []string       `json:"languages,omitempty"`
-	AddedAt       string         `json:"addedAt,omitempty"`
-	MediaVersions []MediaVersion `json:"mediaVersions,omitempty"`
+	PartSizes     map[string]int64 `json:"-"`
+	ViewCount     int              `json:"-"`
+	LastViewed    int64            `json:"-"`
+	External      []string         `json:"-"`
+	Bytes         int64            `json:"bytes,omitempty"`
+	Files         int              `json:"files,omitempty"`
+	Resolution    string           `json:"resolution,omitempty"`
+	Codec         string           `json:"codec,omitempty"`
+	Bitrate       int              `json:"bitrate,omitempty"`
+	Audio         []string         `json:"audio,omitempty"`
+	Languages     []string         `json:"languages,omitempty"`
+	AddedAt       string           `json:"addedAt,omitempty"`
+	MediaVersions []MediaVersion   `json:"mediaVersions,omitempty"`
 
 	Key         string   `json:"key"`
 	Library     string   `json:"library"`
@@ -517,6 +518,9 @@ func (c *Client) catalog(ctx context.Context, sections []string, moviesOnly bool
 		}
 	}
 	for i := range items {
+		if items[i].Type == "movie" || items[i].Type == "episode" {
+			items[i].PartSizes = partsByItem[items[i].Key]
+		}
 		for _, size := range partsByItem[items[i].Key] {
 			items[i].Files++
 			items[i].Bytes += size
