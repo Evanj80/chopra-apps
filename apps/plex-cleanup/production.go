@@ -252,7 +252,13 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 503, "Catalog unavailable")
 			return
 		}
-		items, err := client.Catalog(r.Context(), u.Sections)
+		moviesOnly := r.URL.Query().Get("view") == "movies"
+		var items []plex.Item
+		if moviesOnly {
+			items, err = client.Movies(r.Context(), u.Sections)
+		} else {
+			items, err = client.Catalog(r.Context(), u.Sections)
+		}
 		if err != nil {
 			problem(w, 503, "Catalog unavailable")
 			return
@@ -280,7 +286,11 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				problem(w, 503, "Catalog cache at capacity")
 				return
 			}
-			p.cache[key] = catalogCache{previewItems: previewSnapshot(items), previewUntil: now.Add(5 * time.Minute), client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items), itemSections: itemSections}
+			previous := p.cache[key]
+			// Another tab may already have all series, artwork and preview data.
+			if !moviesOnly || !exists || previous.token != u.ServerToken || !slices.Equal(previous.sections, u.Sections) {
+				p.cache[key] = catalogCache{previewItems: previewSnapshot(items), previewUntil: now.Add(5 * time.Minute), client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items), itemSections: itemSections}
+			}
 			p.mu.Unlock()
 		}
 		keeps := p.keep.snapshot(p.config.ServerID)
@@ -316,6 +326,10 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				item.Backdrop = "/api/art/" + v.Key + "/backdrop"
 			}
 			out = append(out, item)
+		}
+		if moviesOnly {
+			respond(w, 200, map[string]any{"items": out, "partial": true})
+			return
 		}
 		unique := p.insights.apply(r.Context(), p.managers, items, out, u.ID)
 		respond(w, 200, map[string]any{"items": out, "uniqueViewers": unique})

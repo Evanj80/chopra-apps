@@ -1904,3 +1904,7 @@ hr {
     flex: 1 1 44%;
   }
 }
+.catalog-progress {
+  margin-bottom: 16px;
+  font-size: 14px;
+}

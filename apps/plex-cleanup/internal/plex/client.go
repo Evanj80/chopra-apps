@@ -362,6 +362,14 @@ func (c *Client) page(ctx context.Context, path string, extra url.Values) ([]ple
 // Catalog fetches only the intersection of verified user sections and the
 // configured allowlist. The caller must obtain sections from current auth.
 func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error) {
+	return c.catalog(ctx, sections, false)
+}
+
+// Movies is a first paint for browsing only. No incomplete series are returned.
+func (c *Client) Movies(ctx context.Context, sections []string) ([]Item, error) {
+	return c.catalog(ctx, sections, true)
+}
+func (c *Client) catalog(ctx context.Context, sections []string, moviesOnly bool) ([]Item, error) {
 	select {
 	case catalogSlots <- struct{}{}:
 		defer func() { <-catalogSlots }()
@@ -433,6 +441,9 @@ func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error)
 		for _, root := range roots {
 			if root.Type != "movie" && root.Type != "show" {
 				return nil, ErrResponse
+			}
+			if moviesOnly && root.Type == "show" {
+				continue
 			}
 			if err = add(root, section, root.Type, "", ""); err != nil {
 				return nil, err

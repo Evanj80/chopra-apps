@@ -3395,9 +3395,28 @@ function App() {
     authorized = !session.isError && !!user?.approved && !!user?.eligible;
   const activeIdentity = useRef<string | undefined>();
   activeIdentity.current = authorized ? user?.id : undefined;
+  const [firstMovies,setFirstMovies]=useState<{owner:string;items:Item[]}|null>(null);
+  useEffect(()=>{setFirstMovies(null)},[authorized,user?.id]);
   const catalog = useQuery({
     queryKey: ["catalog", user?.id],
-    queryFn: () => api<{ items: Item[];uniqueViewers?:number|null }>("/catalog"),
+    queryFn: async ({signal}) => {
+      const owner=user?.id;
+      if(plex && owner && ["/","/movies"].includes(loc.pathname) &&
+         !qc.getQueryData(["catalog",owner]) && firstMovies?.owner!==owner){
+        try{
+          const early=await api<{items:Item[];partial?:boolean;uniqueViewers?:number|null}>("/catalog?view=movies",undefined,signal);
+          if(!early.partial)return early;
+          if(!signal.aborted && activeIdentity.current===owner && early.items.length)
+            setFirstMovies({owner,items:early.items});
+        }catch(error){
+          if(signal.aborted || (error instanceof ApiError && [401,403].includes(error.status)))throw error;
+        }
+      }
+      const full=await api<{items:Item[];uniqueViewers?:number|null}>("/catalog",undefined,signal);
+      if(!signal.aborted && activeIdentity.current===owner)setFirstMovies(null);
+      return full;
+    },
+
     enabled: authorized && (demo || plex),
     refetchInterval: demo ? 30000 : 300000,
     retry: (attempt, error) =>
@@ -3411,10 +3430,12 @@ function App() {
     enabled: authorized && demo,
     refetchInterval: 30000,
   });
+  const browsingMovies = !!firstMovies && firstMovies.owner===user?.id && catalog.isLoading &&
+    (["/","/movies"].includes(loc.pathname) || firstMovies.items.some(i=>loc.pathname==="/item/"+i.id));
   const items =
     catalog.isError || session.isError || !authorized
       ? []
-      : catalog.data?.items || [];
+      : catalog.data?.items || (browsingMovies ? firstMovies!.items : []);
   useEffect(() => {
     if (!session.isLoading && (!authorized || session.isError)) {
       qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" });
@@ -3426,8 +3447,10 @@ function App() {
     }
   }, [authorized, session.isError, session.isLoading, user?.id, qc]);
   useEffect(() => {
-    if (catalog.isError)
+    if (catalog.isError) {
+      setFirstMovies(null);
       qc.removeQueries({ queryKey: ["catalog", user?.id], exact: true });
+    }
   }, [catalog.isError, user?.id, qc]);
   const [selected, setSelected] = useState<Set<string>>(new Set()),
     [preview, setPreview] = useState<Preview | null>(null),
@@ -3565,8 +3588,9 @@ function App() {
             className="main-content"
             key={loc.pathname.split("/")[1] || "home"}
           >
-            {!demo && !["/access", "/profile"].includes(loc.pathname) && catalog.isLoading ? (
-              <p className="loading">Loading library…</p>
+            {browsingMovies && <div className="preview-wait catalog-progress" role="status"><span aria-hidden="true"/>Movies are ready. Loading TV shows and viewing history…</div>}
+            {!demo && !["/access", "/profile"].includes(loc.pathname) && catalog.isLoading && !browsingMovies ? (
+              <p className="loading preview-wait" role="status"><span aria-hidden="true"/>{loc.pathname==="/movies"?"Loading movies from Plex…":"Loading library…"}</p>
             ) : !demo && !["/access", "/profile"].includes(loc.pathname) && catalog.isError ? (
               <div className="panel" role="alert">
                 <h2>Library unavailable</h2>

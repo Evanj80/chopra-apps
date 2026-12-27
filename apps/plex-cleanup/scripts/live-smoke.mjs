@@ -27,6 +27,9 @@ try {
     });
     context.setDefaultTimeout(60000);
     let state = "signed-out";
+    let holdCatalog = false;
+    let completeCatalog;
+    const catalogGate = new Promise(resolve => {completeCatalog = resolve});
     let removalOn = false;
     let executeOn = false;
     const removalJobs = [];
@@ -199,6 +202,10 @@ try {
         return route.fulfill({ json: { ok: true } });
       }
       if (url.pathname === "/api/catalog") {
+        if (holdCatalog) {
+          if (url.searchParams.get("view")==="movies") return route.fulfill({json:{partial:true,items:[items[0]]}});
+          await catalogGate;
+        }
         if (state === "failure")
           return route.fulfill({
             status: 403,
@@ -326,6 +333,13 @@ try {
     state = "approved";
     await page.reload();
     await page.getByRole("heading", { name: "Library overview" }).waitFor();
+    holdCatalog = true;
+    await page.goto(origin + "/movies");
+    await page.getByText(/Movies are ready/).waitFor();
+    await page.getByText("Synthetic Title 0000", {exact:true}).waitFor();
+    holdCatalog = false;
+    completeCatalog();
+    await page.getByText("5000 titles").waitFor();
     removalOn = true;
     await page.goto(origin + "/insights");
     await page.locator(".insight-row").getByText("Distant Horizon").waitFor();
