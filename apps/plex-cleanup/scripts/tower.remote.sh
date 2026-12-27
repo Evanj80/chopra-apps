@@ -146,28 +146,68 @@ printf '%s\n' "$token" > "$release/approvals/plex-token"
 unset token
 media="$(docker inspect Plex-Media-Server | jq -er '.[0].Mounts | map(select(.Destination=="/data")) | select(length==1) | .[0].Source')"
 [[ "$media" == /mnt/*/* && "$media" != *,* && -d "$media" ]] || fail "Unsupported Plex media mount."
+# Match an existing listener to a process inside the named container.
+owns_listener(){
+  local target="$1" number="$2" pid fd link hex inodes
+  hex="$(printf '%04X' "$number")"
+  inodes="$(awk -v port="$hex" '$4=="0A" && $2 ~ (":" port "$") {print $10}' /proc/net/tcp /proc/net/tcp6)" || return 1
+  [[ "$inodes" =~ ^[0-9]+$ ]] || return 1
+  while read -r pid; do
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    for fd in /proc/"$pid"/fd/*; do
+      link="$(readlink "$fd" 2>/dev/null)" || continue
+      if [[ "$link" =~ ^socket:\[([0-9]+)\]$ ]] && [[ "${BASH_REMATCH[1]}" == "$inodes" ]]; then
+        return 0
+      fi
+    done
+  done < <(docker top "$target" -eo pid)
+  return 1
+}
+published_port(){
+  jq -er --arg p "$1/tcp" --arg gateway "$2" '
+    [.ports[$p][]? | select(.HostIp=="0.0.0.0" or .HostIp==$gateway or .HostIp=="") |
+      .HostPort | select(test("^[1-9][0-9]{0,4}$")) | select(tonumber<=65535)]
+    | unique | select(length==1) | .[0]'
+}
 for service in radarr sonarr overseerr; do
   case "$service" in
     radarr) container=binhex-radarr; port=7878 ;;
     sonarr) container=binhex-sonarr; port=8989 ;;
     overseerr) container=overseerr; port=5055 ;;
   esac
-  info="$(docker inspect "$container" | jq -ce '.[0] | select(.State.Running) | {ip:.NetworkSettings.Networks.proxynet.IPAddress,ports:.NetworkSettings.Ports,mounts:.Mounts}')" || fail "Manager unavailable."
+  info="$(docker inspect "$container" | jq -ce '.[0] | select(.State.Running) | {mode:.HostConfig.NetworkMode,ip:.NetworkSettings.Networks.proxynet.IPAddress,ports:.NetworkSettings.Ports,mounts:.Mounts}')" || fail "Manager unavailable."
   if [[ "$service" != overseerr ]]; then
     jq -e --arg media "$media" 'any(.mounts[];.Destination=="/media/Media" and .Source==$media)' <<< "$info" >/dev/null || fail "Manager media mount mismatch."
+    configured="$(docker exec "$container" cat /config/config.xml | sed -n 's:.*<Port>\([0-9]*\)</Port>.*:\1:p')" || fail "Cannot read $service port."
+    if [[ -n "$configured" ]]; then port="$configured"; fi
     key="$(docker exec "$container" cat /config/config.xml | sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p')" || fail "Cannot read manager configuration."
   else
     key="$(docker exec overseerr cat /config/settings.json | jq -er '.main.apiKey // .apiKey')" || fail "Cannot read Overseerr configuration."
   fi
   [[ "$key" =~ ^[A-Za-z0-9_.=-]{8,1024}$ ]] || fail "Invalid manager key."
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || fail "Invalid port for $service."
+  mode="$(jq -r .mode <<< "$info")"
+  target="$container"
+  if [[ "$mode" =~ ^container:([a-f0-9]{64})$ ]]; then
+    target="${BASH_REMATCH[1]}"
+    info="$(docker inspect "$target" | jq -ce '.[0] | select(.State.Running) | {mode:.HostConfig.NetworkMode,ip:.NetworkSettings.Networks.proxynet.IPAddress,ports:.NetworkSettings.Ports}')" || fail "Shared network unavailable for $service."
+    mode="$(jq -r .mode <<< "$info")"
+  fi
   if jq -e '.ip | type=="string" and length>0' <<< "$info" >/dev/null; then
-    url="http://$container:$port"
+    dns="$(docker inspect --format '{{.Name}}' "$target")"
+    dns="${dns#/}"
+    [[ "$dns" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "Invalid DNS name for $service."
+    url="http://$dns:$port"
     expected="$(jq -r .ip <<< "$info")"
-    docker exec swag getent hosts "$container" | awk -v ip="$expected" 'NF{n++;if($1!=ip)bad=1} END{exit !(n&&!bad)}' || fail "Manager DNS mismatch."
-  else
-    published="$(jq -er --arg p "$port/tcp" '.ports[$p][] | select(.HostIp=="0.0.0.0") | .HostPort | select(test("^[0-9]+$"))' <<< "$info")" || fail "No private manager route."
-    [[ "$published" =~ ^[0-9]{1,5}$ ]] || fail "Ambiguous manager port."
+    docker exec swag getent hosts "$dns" | awk -v ip="$expected" 'NF{n++;if($1!=ip)bad=1} END{exit !(n&&!bad)}' || fail "Manager DNS mismatch for $service."
+  elif [[ "$mode" == host ]]; then
+    owns_listener "$container" "$port" || fail "Cannot verify $service owns host port $port."
+    url="http://$gateway:$port"
+  elif published="$(published_port "$port" "$gateway" <<< "$info")"; then
     url="http://$gateway:$published"
+  else
+    available="$(jq -r '(.ports // {}) | keys | join(",")' <<< "$info")"
+    fail "No verified route for $service (network $mode, expected $port/tcp, Docker ports ${available:-none})."
   fi
   endpoint=/api/v3/system/status
   if [[ "$service" == overseerr ]]; then endpoint='/api/v1/request?take=1'; fi

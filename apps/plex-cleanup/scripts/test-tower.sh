@@ -18,3 +18,11 @@ for live in true false; do
   if jq 'del(.dryRun)' <<< "$fixture" | json_query session; then exit 1; fi
 done
 echo "Tower packaging and health checks passed."
+sed -n '/^published_port()/,/^}/p' tower.remote.sh > "$fixture_file"
+source "$fixture_file"
+bindings='{"ports":{"7878/tcp":[{"HostIp":"0.0.0.0","HostPort":"12345"},{"HostIp":"::","HostPort":"12345"}],"8989/tcp":[{"HostIp":"172.20.0.1","HostPort":"8989"}]}}'
+[[ "$(published_port 7878 172.20.0.1 <<< "$bindings")" == 12345 ]]
+[[ "$(published_port 8989 172.20.0.1 <<< "$bindings")" == 8989 ]]
+if published_port 5055 172.20.0.1 <<< "$bindings"; then exit 1; fi
+if published_port 8989 172.20.0.2 <<< "$bindings"; then exit 1; fi
+echo "Manager route fixtures passed."
