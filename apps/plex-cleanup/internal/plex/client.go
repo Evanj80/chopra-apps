@@ -48,6 +48,7 @@ type MediaVersion struct {
 	Parts      int      `json:"parts,omitempty"`
 }
 type Item struct {
+	External      []string       `json:"-"`
 	Bytes         int64          `json:"bytes,omitempty"`
 	Files         int            `json:"files,omitempty"`
 	Resolution    string         `json:"resolution,omitempty"`
@@ -183,6 +184,13 @@ type plexMedia struct {
 	Parts      []plexPart `xml:"Part"`
 }
 type plexEntry struct {
+	Account    string `xml:"accountID,attr"`
+	HistoryKey string `xml:"historyKey,attr"`
+	Viewed     int64  `xml:"viewedAt,attr"`
+	GUID       string `xml:"guid,attr"`
+	GUIDs      []struct {
+		ID string `xml:"id,attr"`
+	} `xml:"Guid"`
 	AddedAt int64       `xml:"addedAt,attr"`
 	Media   []plexMedia `xml:"Media"`
 
@@ -195,7 +203,7 @@ type plexEntry struct {
 	Year     int    `xml:"year,attr"`
 	Summary  string `xml:"summary,attr"`
 	Duration int64  `xml:"duration,attr"`
-	Index    int    `xml:"index,attr"`
+	Index    *int   `xml:"index,attr"`
 	Thumb    string `xml:"thumb,attr"`
 	Art      string `xml:"art,attr"`
 	Genres   []struct {
@@ -380,7 +388,14 @@ func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error)
 			return ErrResponse
 		}
 		seen[e.Key] = true
-		item := Item{Key: e.Key, Library: section, Type: typ, ParentKey: parent, SeriesKey: series, Title: e.Title, Year: e.Year, Summary: e.Summary, Duration: e.Duration, Index: e.Index}
+		item := Item{Key: e.Key, Library: section, Type: typ, ParentKey: parent, SeriesKey: series, Title: e.Title, Year: e.Year, Summary: e.Summary, Duration: e.Duration}
+		if e.Index != nil {
+			item.Index = *e.Index
+		}
+		item.External = []string{e.GUID}
+		for _, g := range e.GUIDs {
+			item.External = append(item.External, g.ID)
+		}
 		partsByItem[e.Key] = mediaMetadata(e, &item)
 		for _, g := range e.Genres {
 			if g.Tag != "" {
@@ -402,7 +417,7 @@ func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error)
 		return nil
 	}
 	for section := range scope {
-		roots, err := c.page(ctx, "/library/sections/"+section+"/all", nil)
+		roots, err := c.page(ctx, "/library/sections/"+section+"/all", url.Values{"includeGuids": {"1"}})
 		if err != nil {
 			return nil, err
 		}
@@ -546,4 +561,52 @@ func (c *Client) Artwork(ctx context.Context, sections []string, itemKey, kind s
 		return nil, "", ErrResponse
 	}
 	return io.NopCloser(bytes.NewReader(b)), contentType, nil
+}
+
+// History is only called with the server credential. The caller must intersect
+// rating keys with the signed in member's catalog before returning any data.
+type Play struct {
+	Key, Account string
+	At           int64
+}
+
+func (c *Client) History(ctx context.Context) ([]Play, map[string]string, error) {
+	rows, err := c.page(ctx, "/status/sessions/history/all", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	plays := []Play{}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.HistoryKey != "" && seen[r.HistoryKey] {
+			return nil, nil, ErrResponse
+		}
+		seen[r.HistoryKey] = true
+		if r.Key == "" {
+			continue
+		}
+		if !numeric(r.Account) || r.Viewed <= 0 {
+			return nil, nil, ErrResponse
+		}
+		plays = append(plays, Play{r.Key, r.Account, r.Viewed})
+	}
+	names := map[string]string{}
+	resp, e := c.get(ctx, "/accounts", nil)
+	if e == nil {
+		defer resp.Body.Close()
+		var a struct {
+			Accounts []struct {
+				ID   string `xml:"id,attr"`
+				Name string `xml:"name,attr"`
+			} `xml:"Account"`
+		}
+		if xml.NewDecoder(io.LimitReader(resp.Body, maxXML)).Decode(&a) == nil {
+			for _, v := range a.Accounts {
+				if v.Name != "" && !strings.Contains(v.Name, "@") {
+					names[v.ID] = v.Name
+				}
+			}
+		}
+	}
+	return plays, names, nil
 }

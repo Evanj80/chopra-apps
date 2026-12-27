@@ -171,6 +171,11 @@ type OverseerrMedia struct {
 	Status    int    `json:"status"`
 }
 type OverseerrRequest struct {
+	RequestedBy struct {
+		DisplayName  string `json:"displayName"`
+		PlexUsername string `json:"plexUsername"`
+		Username     string `json:"username"`
+	} `json:"requestedBy"`
 	ID     int64           `json:"id"`
 	Type   string          `json:"type"`
 	Status int             `json:"status"`
@@ -233,4 +238,97 @@ func (c *ManagerClient) OverseerrRequests(ctx context.Context, page, take int) (
 		}
 	}
 	return out, nil
+}
+
+// QueueRecord identifies an active download or import by its manager record.
+// Any unknown record makes the queue unsuitable as preview evidence.
+type QueueRecord struct {
+	MovieID  int64 `json:"movieId"`
+	SeriesID int64 `json:"seriesId"`
+}
+
+func (c *ManagerClient) Queue(ctx context.Context, service string) ([]QueueRecord, error) {
+	if service != "radarr" && service != "sonarr" {
+		return nil, ErrScope
+	}
+	const size = 100
+	var all []QueueRecord
+	total := -1
+	for page := 1; page <= 100; page++ {
+		var body struct {
+			Page     int           `json:"page"`
+			PageSize int           `json:"pageSize"`
+			Total    int           `json:"totalRecords"`
+			Records  []QueueRecord `json:"records"`
+		}
+		q := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {strconv.Itoa(size)}}
+		err := c.get(ctx, service, "/api/v3/queue", q, func(r io.Reader) error { return decodeManagerObject(r, &body) })
+		if err != nil {
+			return nil, err
+		}
+		if body.Page != page || body.PageSize != size || body.Total < 0 || body.Total > 10000 || body.Records == nil ||
+			(total != -1 && body.Total != total) || len(body.Records) > size {
+			return nil, ErrEvidence
+		}
+		total = body.Total
+		for _, r := range body.Records {
+			if (service == "radarr" && r.MovieID <= 0) || (service == "sonarr" && r.SeriesID <= 0) {
+				return nil, ErrEvidence
+			}
+		}
+		all = append(all, body.Records...)
+		if len(all) == total {
+			return all, nil
+		}
+		if len(all) > total || len(body.Records) != size {
+			return nil, ErrEvidence
+		}
+	}
+	return nil, ErrEvidence
+}
+
+// FirstImports records the earliest retained download import, including upgrades.
+func (c *ManagerClient) FirstImports(ctx context.Context) (map[int64]time.Time, error) {
+	if c.service != "radarr" && c.service != "sonarr" {
+		return nil, ErrScope
+	}
+	out := map[int64]time.Time{}
+	seen := map[int64]bool{}
+	total := -1
+	for page := 1; page <= 500; page++ {
+		var body struct {
+			Page, TotalRecords int
+			Records            []struct {
+				ID, MovieID, SeriesID int64
+				Date                  time.Time
+				EventType             string
+			}
+		}
+		q := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {"100"}, "eventType": {"3"}, "sortKey": {"date"}, "sortDirection": {"ascending"}}
+		err := c.get(ctx, c.service, "/api/v3/history", q, func(r io.Reader) error { return decodeManagerObject(r, &body) })
+		if err != nil || body.Page != page || body.Records == nil || (total >= 0 && total != body.TotalRecords) {
+			return nil, ErrEvidence
+		}
+		total = body.TotalRecords
+		for _, v := range body.Records {
+			if seen[v.ID] || v.ID <= 0 {
+				return nil, ErrEvidence
+			}
+			seen[v.ID] = true
+			id := v.MovieID
+			if c.service == "sonarr" {
+				id = v.SeriesID
+			}
+			if id > 0 && v.EventType == "downloadFolderImported" && !v.Date.IsZero() && (out[id].IsZero() || v.Date.Before(out[id])) {
+				out[id] = v.Date
+			}
+		}
+		if len(seen) == total {
+			return out, nil
+		}
+		if len(body.Records) == 0 || len(seen) > total {
+			return nil, ErrEvidence
+		}
+	}
+	return nil, ErrEvidence
 }

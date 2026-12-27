@@ -51,12 +51,18 @@ func (p *production) pruneCacheLocked(now time.Time) {
 }
 
 type production struct {
-	auth   authService
-	config plexauth.Config
-	client *http.Client
-	mu     sync.Mutex
-	cache  map[string]catalogCache
-	keep   *keepStore
+	insights  libraryInsights
+	auth      authService
+	config    plexauth.Config
+	client    *http.Client
+	mu        sync.Mutex
+	cache     map[string]catalogCache
+	keep      *keepStore
+	executor  removalExecutor
+	managers  *managerPreview
+	removals  *removalStore
+	removalMu sync.Mutex
+	previews  map[string]*removalPreview
 }
 
 func productionConfig() (plexauth.Config, error) {
@@ -97,7 +103,37 @@ func newProduction() (*production, error) {
 			return nil, e
 		}
 	}
-	return &production{auth: a, config: c, cache: map[string]catalogCache{}, keep: keep}, nil
+	managers, e := loadManagerPreview(os.Getenv("PURGE_MANAGER_CONFIG_FILE"))
+	if e != nil {
+		return nil, e
+	}
+	var removals *removalStore
+	if c.StateDir != "" {
+		if !keepServerID(c.ServerID) {
+			return nil, errRemovalState
+		}
+		removals, e = openRemovalStore(c.StateDir, c.ServerID)
+		if e != nil {
+			return nil, e
+		}
+	}
+	executor, e := newRemovalExecutor(c, managers)
+	if e != nil {
+		return nil, e
+	}
+	if executor != nil && removals == nil {
+		return nil, errRemovalState
+	}
+	var history *plex.Client
+	if live, ok := executor.(*liveRemoval); ok {
+		history = live.plex
+	} else if os.Getenv("PURGE_PLEX_TOKEN_FILE") != "" {
+		history, e = servicePlex(c)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return &production{insights: libraryInsights{client: history}, executor: executor, auth: a, config: c, cache: map[string]catalogCache{}, keep: keep, managers: managers, removals: removals, previews: map[string]*removalPreview{}}, nil
 }
 func (p *production) evict(r *http.Request) {
 	if c, e := r.Cookie("purge_session"); e == nil {
@@ -149,14 +185,18 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			p.evict(r)
 		}
-		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": true, "loginUrl": "/auth/start", "memberManagement": p.config.StateDir != "", "keepEnabled": p.keep != nil})
+		respond(w, 200, map[string]any{"user": user, "mode": "plex", "fixture": false, "readOnly": p.executor == nil, "loginUrl": "/auth/start", "memberManagement": p.config.StateDir != "", "keepEnabled": p.keep != nil, "removalEnabled": p.removals != nil, "dryRun": p.executor == nil, "executionEnabled": p.executor != nil})
+		return
+	}
+	if r.URL.Path == "/api/removals" || strings.HasPrefix(r.URL.Path, "/api/removals/") {
+		p.removalHTTP(w, r)
 		return
 	}
 	if r.URL.Path == "/api/keep" {
 		p.keepHTTP(w, r)
 		return
 	}
-	if r.URL.Path == "/api/members" || r.URL.Path == "/api/access-request" || r.URL.Path == "/api/members/approve" || r.URL.Path == "/api/members/revoke" {
+	if r.URL.Path == "/api/members" || r.URL.Path == "/api/access-request" || r.URL.Path == "/api/members/approve" || r.URL.Path == "/api/members/revoke" || r.URL.Path == "/api/members/import" || r.URL.Path == "/api/members/role" {
 		p.memberHTTP(w, r)
 		return
 	}
@@ -275,6 +315,7 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, item)
 		}
+		p.insights.apply(r.Context(), p.managers, items, out)
 		respond(w, 200, map[string]any{"items": out})
 		return
 	}
@@ -326,6 +367,46 @@ func (p *production) memberHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			respond(w, 200, map[string]any{"members": members, "requests": requests})
+			return
+		}
+	} else if r.Method == "POST" && r.URL.Path == "/api/members/import" {
+		importer, ok := p.auth.(interface {
+			ImportMembers(*http.Request) (int, error)
+		})
+		var input struct{}
+		if !removalDecode(w, r, &input) {
+			problem(w, 400, "Invalid member action")
+			return
+		}
+		if !ok {
+			problem(w, 404, "Member import unavailable")
+			return
+		}
+		var count int
+		count, err = importer.ImportMembers(r)
+		if err == nil {
+			respond(w, 200, map[string]int{"imported": count})
+			return
+		}
+	} else if r.Method == "POST" && r.URL.Path == "/api/members/role" {
+		role, ok := p.auth.(interface {
+			SetDeletionAdmin(*http.Request, string, bool) error
+		})
+		var input struct {
+			ID            string `json:"id"`
+			DeletionAdmin *bool  `json:"deletionAdmin"`
+		}
+		if !removalDecode(w, r, &input) || input.DeletionAdmin == nil {
+			problem(w, 400, "Invalid member action")
+			return
+		}
+		if !ok {
+			problem(w, 404, "Role management unavailable")
+			return
+		}
+		err = role.SetDeletionAdmin(r, input.ID, *input.DeletionAdmin)
+		if err == nil {
+			respond(w, 200, map[string]bool{"ok": true})
 			return
 		}
 	} else if r.Method == "POST" && r.URL.Path != "/api/members" {

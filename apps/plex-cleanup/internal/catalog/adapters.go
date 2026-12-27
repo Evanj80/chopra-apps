@@ -78,6 +78,11 @@ func (p PlexItem) ExternalIDs(series bool) (map[string]string, error) {
 			values = append(values, id.ID)
 		}
 	}
+	return ParseExternalIDs(values)
+}
+
+// ParseExternalIDs accepts Plex GUID values from a single media identity.
+func ParseExternalIDs(values []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, value := range values {
 		u, err := url.Parse(value)

@@ -1,3 +1,4 @@
+import {libraryOrder} from "./library";
 import React, {
   useEffect,
   useMemo,
@@ -86,6 +87,11 @@ type Item = {
   languages?: string[];
   addedAt?: string;
   requester?: string;
+  plays?: number;
+  viewerCount?: number;
+  viewers?: string[];
+  lastPlayed?: string;
+  importedAt?: string;
   plexUrl?: string;
   overseerrUrl?: string;
   poster?: string;
@@ -105,6 +111,7 @@ type User = Person & {
   approved: boolean;
   eligible: boolean;
   accessRequested?: boolean;
+  deletionAdmin?: boolean;
 };
 type Session = {
   user: User | null;
@@ -115,6 +122,9 @@ type Session = {
   loginUrl?: string;
   memberManagement?: boolean;
   keepEnabled?: boolean;
+  removalEnabled?: boolean;
+  dryRun?: boolean;
+  executionEnabled?: boolean;
 };
 type Storage = {
   capacity: number;
@@ -136,6 +146,8 @@ type Preview = {
   expiresAt: string;
   remaining: number;
   resetAt: string;
+  dryRun?: boolean;
+  mode?: "files" | "stop";
 };
 type Job = {
   id: string;
@@ -146,6 +158,19 @@ type Job = {
   status: string;
   deadline: string;
   results?: { id: string; status: string }[];
+  dryRun?: boolean;
+  userId?: string;
+  mode?: "files" | "stop";
+  own?: boolean;
+};
+type RemovalHistory = {
+  jobs: Job[];
+  queue: Job[];
+  canReview: boolean;
+  executionEnabled: boolean;
+  dryRun: boolean;
+  remaining: number;
+  resetAt: string;
 };
 class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -218,10 +243,13 @@ const ctx = createContext<{
   demo: boolean;
   memberManagement: boolean;
   keepEnabled: boolean;
+  removalEnabled: boolean;
+  executionEnabled: boolean;
   artRevision: number;
   items: Item[];
   selected: Set<string>;
   toggle: (id: string) => void;
+  selectMany: (ids: string[]) => void;
   clear: () => void;
   notify: (m: string) => void;
   review: (ids: string[], mode?: string) => Promise<void>;
@@ -247,11 +275,13 @@ function Sidebar({
   demo,
   memberManagement,
   keepEnabled,
+  removalEnabled,
 }: {
   user: User;
   demo: boolean;
   memberManagement: boolean;
   keepEnabled: boolean;
+  removalEnabled: boolean;
   storage?: Storage;
 }) {
   return (
@@ -266,7 +296,7 @@ function Sidebar({
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav">
         {navItems
-          .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred"))
+          .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
           .map(({ to, label, icon: I }) => (
             <NavLink
               key={to}
@@ -302,7 +332,7 @@ function Sidebar({
         </div>
         <div>
           <strong>{demo ? "Demo workspace" : "Plex workspace"}</strong>
-          <small>{demo ? "Synthetic library" : "Read-only library"}</small>
+          <small>{demo ? "Synthetic library" : removalEnabled ? "Removal requests enabled" : "Read-only library"}</small>
         </div>
       </div>
     </aside>
@@ -380,7 +410,7 @@ function Header({ user }: { user: User }) {
           <span className="avatar">{user.name.slice(0, 1)}</span>
           <span className="account-name">
             {user.name}
-            <small>{user.owner ? "Owner" : "Member"}</small>
+            <small>{user.owner ? "Owner" : user.deletionAdmin ? "Deletion admin" : "Member"}</small>
           </span>
           <ChevronDown size={15} />
         </Link>
@@ -389,11 +419,11 @@ function Header({ user }: { user: User }) {
   );
 }
 function MobileNav() {
-  const { demo, keepEnabled } = useApp();
+  const { demo, keepEnabled, removalEnabled } = useApp();
   return (
     <nav className="mobile-nav" aria-label="Main navigation">
       {navItems
-        .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred"))
+        .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
         .map(({ to, label, icon: I }) => (
           <NavLink
             end={to === "/"}
@@ -434,12 +464,12 @@ function Poster({
   item: Item;
   selectMode?: boolean;
 }) {
-  const { selected, toggle, demo } = useApp();
+  const { selected, toggle, demo, removalEnabled } = useApp();
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const held = useRef(false);
   const down = () => {
     held.current = false;
-    if (!demo) return;
+    if (!removalEnabled) return;
     timer.current = setTimeout(() => {
       held.current = true;
       toggle(item.id);
@@ -469,8 +499,9 @@ function Poster({
           {demo ? <Artwork title={item.title} /> : <PlexArt item={item} />}
         </div>
         <span className="poster-title">{item.title}</span>
+        {!demo && <small className="insight-line">{item.plays==null?"Plays unknown":count(item.plays,"play")+" · "+count(item.viewerCount??0,"viewer")}{item.importedAt && <><br/>Imported {date(item.importedAt)}</>}</small>}
       </Link>
-      {demo && (
+      {removalEnabled && (
         <button
           className={"select-check " + (selected.has(item.id) ? "checked" : "")}
           aria-label={
@@ -514,7 +545,7 @@ function PlexArt({ item, wide = false }: { item: Item; wide?: boolean }) {
   );
 }
 function PlexHome() {
-  const { items, user } = useApp();
+  const { items, user, removalEnabled } = useApp();
   const qc = useQueryClient();
   const reload = () =>
     void qc.invalidateQueries({ queryKey: ["catalog", user.id] });
@@ -529,13 +560,14 @@ function PlexHome() {
       >
         <div className="recommend-controls">
           <span className="sync-pill">
-            <LockKeyhole size={13} /> Read only
+            <LockKeyhole size={13} /> {removalEnabled ? "Approval required" : "Read only"}
           </span>
           <button className="outline-btn" onClick={reload}>
             Refresh library
           </button>
         </div>
       </PageHead>
+      {removalEnabled && <RemovalSummary />}
       {feature && (
         <section className="spotlight">
           <div className="spot-art">
@@ -589,10 +621,12 @@ function PlexHome() {
   );
 }
 function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred" }) {
-  const { items, user } = useApp(),
+  const { items, user, removalEnabled, selected, selectMany } = useApp(),
     [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") || "");
   const [limit, setLimit] = useState(120);
+  const [f,setF]=useState<Record<string,string>>({});
+  const update=(k:string,v:string)=>{setF(old=>({...old,[k]:v}));setLimit(120)};
   const [sort, setSort] = useState("title"),
     [resolution, setResolution] = useState(""),
     [codec, setCodec] = useState("");
@@ -641,9 +675,24 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred"
       .filter(
         (i) =>
           (!resolution || i.resolution === resolution) &&
-          (!codec || i.codec === codec),
+          (!codec || i.codec === codec) &&
+          (!f.genre || i.genres?.includes(f.genre)) &&
+          (!f.year || String(i.year)===f.year) &&
+          (!f.language || i.languages?.includes(f.language)) &&
+          (!f.viewer || i.viewers?.includes(f.viewer)) &&
+          (!f.requester || i.requester===f.requester) &&
+          (!f.keep || (f.keep==="Marked")===!!i.keepBy?.length) &&
+          (!f.watches || (f.watches==="Unknown" ? i.plays==null : i.plays!=null && (f.watches==="No plays"?i.plays===0:f.watches==="One play"?i.plays===1:i.plays>0))) &&
+          (!f.maxPlays || (i.plays!=null && i.plays<=Number(f.maxPlays))) &&
+          (!f.min || (i.bytes>0 && i.bytes>=Number(f.min)*1e9)) &&
+          (!f.max || (i.bytes>0 && i.bytes<=Number(f.max)*1e9)) &&
+          (!f.before || (!!i.importedAt && i.importedAt.slice(0,10)<=f.before)) &&
+          (!f.added || (!!i.addedAt && i.addedAt.slice(0,10)>=f.added)) &&
+          (!f.multi || (i.mediaVersions?.length||0)>1) &&
+          (!f.low || (!!i.bitrate && i.bitrate<25000)),
       )
       .sort((a, b) => {
+        if (["least","earliest","viewers","oldest"].includes(sort)) return libraryOrder(a,b,sort);
         if (sort === "size") return (b.bytes || 0) - (a.bytes || 0);
         if (sort === "year") return (b.year || 0) - (a.year || 0);
         if (sort === "added")
@@ -651,7 +700,7 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred"
         if (sort === "bitrate") return (b.bitrate || 0) - (a.bitrate || 0);
         return q.trim() ? 0 : a.title.localeCompare(b.title);
       });
-  }, [base, fuse, q, sort, resolution, codec]);
+  }, [base, fuse, q, sort, resolution, codec, f]);
   const resolutions = [
     ...new Set(base.map((i) => i.resolution).filter((v): v is string => !!v)),
   ].sort();
@@ -687,6 +736,11 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred"
       <div className="library-toolbar">
         <span className="count-label">{count(results.length, "title")}</span>
         <div className="toolbar-right">
+          {removalEnabled && results.length > 0 && (
+            <button className="outline-btn" onClick={() => selectMany(results.slice(0, limit).map((i) => i.id))}>
+              {results.slice(0, limit).every((i) => selected.has(i.id)) ? "Deselect shown" : "Select shown"}
+            </button>
+          )}
           <label className="sort-label">
             Sort{" "}
             <select
@@ -699,7 +753,11 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred"
               <option value="title">Title A–Z</option>
               <option value="size">Largest first</option>
               <option value="year">Release date</option>
-              <option value="added">Date added</option>
+              <option value="least">Fewest plays, earliest import</option>
+              <option value="earliest">Earliest import</option>
+              <option value="viewers">Fewest viewers</option>
+              <option value="oldest">Oldest in Plex</option>
+              <option value="added">Newest in Plex</option>
               <option value="bitrate">Highest bitrate</option>
             </select>
           </label>
@@ -739,6 +797,29 @@ function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred"
           )}
         </div>
       </div>
+      <details className="insight-filters panel">
+        <summary>Filters · {Object.values(f).filter(Boolean).length + Number(!!resolution) + Number(!!codec)} active</summary>
+        <div>
+        {Object.entries({
+          watches:["Plays",["No plays","One play","Any plays","Unknown"]],
+          viewer:["Watched by",base.flatMap(i=>i.viewers||[])],
+          requester:["Requested by",base.map(i=>i.requester||"")],
+          genre:["Genre",base.flatMap(i=>i.genres||[])],
+          year:["Release year",base.map(i=>String(i.year||""))],
+          language:["Language",base.flatMap(i=>i.languages||[])],
+          keep:["Keep marks",["Marked","Unmarked"]]
+        } as Record<string,[string,string[]]>).map(([k,[label,values]])=>
+          <label key={k}>{label}<select className="field" value={f[k]||""} onChange={e=>update(k,e.target.value)}>
+          <option value="">Any</option>{[...new Set(values.filter(Boolean))].sort().map(v=><option key={v}>{v}</option>)}</select></label>)}
+        {Object.entries({maxPlays:"Maximum plays",min:"Minimum GB",max:"Maximum GB",before:"Imported on or before (UTC)",added:"Added to Plex since (UTC)"}).map(([k,label])=>
+          <label key={k}>{label}<input className="field" type={["before","added"].includes(k)?"date":"number"} min="0" value={f[k]||""} onChange={e=>update(k,e.target.value)}/></label>)}
+        {Object.entries({multi:"Multiple versions",low:"Below 25 Mbps"}).map(([k,label])=><label key={k}><input type="checkbox" checked={!!f[k]} onChange={e=>update(k,e.target.checked?"yes":"")}/> {label}</label>)}
+        <button className="outline-btn" onClick={()=>{setF({});setResolution("");setCodec("");setLimit(120)}}>Clear filters</button>
+        </div>
+        <p className="subtle">Plays come from Plex history. Series count episode plays. Import dates use the first recorded manager import. Unknown values sort last.</p>
+      </details>
+      {["least","viewers"].includes(sort)&&!base.some(i=>i.plays!=null)&&<p role="status">Plex history unavailable. Play counts are unknown.</p>}
+      {["least","earliest"].includes(sort)&&!base.some(i=>i.importedAt)&&<p role="status">Import history unavailable. Use Oldest in Plex for library dates.</p>}
       {results.length ? (
         <>
           <div className="poster-grid">
@@ -844,8 +925,10 @@ function PlexKeepPanel({ item }: { item: Item }) {
 }
 function PlexDetail() {
   const { id } = useParams(),
-    { items, keepEnabled } = useApp(),
+    { items, keepEnabled, removalEnabled, selected, toggle, review } = useApp(),
     navigate = useNavigate();
+  const [scopeMode, setScopeMode] = useState<"files" | "stop">("files");
+  useEffect(() => setScopeMode("files"), [id]);
   const item = items.find((i) => i.id === id);
   if (!item)
     return (
@@ -855,6 +938,8 @@ function PlexDetail() {
       </div>
     );
   const children = items.filter((i) => i.parentId === item.id);
+  const parent = items.find((i) => i.id === item.parentId);
+  const completedSeason = item.type === "episode" && parent?.type === "season" && parent.completed === true ? parent : undefined;
   return (
     <>
       <button className="back-link" onClick={() => navigate(-1)}>
@@ -886,9 +971,39 @@ function PlexDetail() {
                 <span key={g}>{g}</span>
               ))}
             </div>
+            {removalEnabled && (
+              <div className="detail-actions">
+                {item.type !== "series" && (
+                  <select className="field scope-select" aria-label="Removal scope" value={scopeMode}
+                    onChange={(e) => setScopeMode(e.target.value as "files" | "stop")}>
+                    <option value="files">Files only</option>
+                    <option value="stop">Files and stop future downloads</option>
+                  </select>
+                )}
+                <button className="primary-btn" onClick={() => void review([item.id], item.type === "series" ? "stop" : scopeMode)}>
+                  <ShieldCheck size={17} /> Preview removal
+                </button>
+                <button className="outline-btn" aria-pressed={selected.has(item.id)} onClick={() => toggle(item.id)}>
+                  {selected.has(item.id) ? <Check size={16} /> : <Plus size={16} />}
+                  {selected.has(item.id) ? "Selected" : "Select"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>
+      {removalEnabled && completedSeason && (
+        <div className="warning-box">
+          <AlertTriangle size={19} />
+          <div>
+            <strong>This season is marked complete</strong>
+            <p>Consider reviewing the whole season to keep its episodes together.</p>
+            <button className="text-link" onClick={() => void review([completedSeason.id], "files")}>
+              Preview {completedSeason.title} <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
       {keepEnabled && <PlexKeepPanel key={item.id} item={item} />}
       <section className="panel plex-metadata">
         <h2>Media information</h2>
@@ -901,7 +1016,13 @@ function PlexDetail() {
             ["Bitrate", item.bitrate ? item.bitrate + " kbps" : "Unknown"],
             ["Audio", item.audio?.join(", ") || "Unknown"],
             ["Languages", item.languages?.join(", ") || "Unknown"],
-            ["Added", item.addedAt ? date(item.addedAt) : "Unknown"],
+            ["Recorded plays", item.plays?.toString() ?? "Unknown"],
+            ["Unique viewers", item.viewerCount?.toString() ?? "Unknown"],
+            ["Watched by", item.viewerCount===0?"None recorded":[...(item.viewers||[]), ...((item.viewerCount||0)>(item.viewers?.length||0)?["Other accounts"]:[])].join(", ")||"Unknown"],
+            ["Last played", item.lastPlayed ? date(item.lastPlayed) : "Unknown"],
+            ["First requested by", item.requester || "Unknown"],
+            ["First download import", item.importedAt ? date(item.importedAt) : "Unknown"],
+            ["Added to Plex", item.addedAt ? date(item.addedAt) : "Unknown"],
           ].map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
@@ -938,14 +1059,15 @@ function PlexDetail() {
         <section className="children">
           <h2>{item.type === "series" ? "Seasons" : "Episodes"}</h2>
           {children.map((c) => (
-            <Link
-              className="child-row plex-child"
-              key={c.id}
-              to={"/item/" + encodeURIComponent(c.id)}
-            >
-              {c.title}
-              <ChevronRight size={16} />
-            </Link>
+            <div className="child-row plex-child" key={c.id}>
+              <Link to={"/item/" + encodeURIComponent(c.id)}>{c.title}</Link>
+              {removalEnabled && (
+                <button className="outline-btn" aria-pressed={selected.has(c.id)} onClick={() => toggle(c.id)}>
+                  {selected.has(c.id) ? "Selected" : "Select"}
+                </button>
+              )}
+              <Link aria-label={"View " + c.title} to={"/item/" + encodeURIComponent(c.id)}><ChevronRight size={16} /></Link>
+            </div>
           ))}
         </section>
       )}
@@ -1691,10 +1813,16 @@ function Dialog({
 }
 function ReviewDialog({
   preview,
+  production = false,
+  executionEnabled = false,
+  approving = false,
   onClose,
   onConfirm,
 }: {
   preview: Preview;
+  production?: boolean;
+  executionEnabled?: boolean;
+  approving?: boolean;
   onClose: () => void;
   onConfirm: (phrase: string, large: boolean) => Promise<void>;
 }) {
@@ -1709,13 +1837,16 @@ function ReviewDialog({
         ? "DELETE"
         : "";
   return (
-    <Dialog title="Review removal" onClose={onClose}>
+    <Dialog title={approving ? "Review removal request" : production ? "Prepare removal request" : "Review removal"} onClose={onClose}>
       <div className="dialog-body">
         <div className="warning-box">
           <AlertTriangle size={20} />
           <span>
-            Anyone with access can cancel for 60 seconds. After that, eligible
-            files are permanently removed.
+            {production
+              ? approving
+                ? "Approval starts a 60-second undo window. After it ends, the selected media may be permanently deleted. Storage savings are not guaranteed."
+                : "This submits a request for review. A deletion admin or owner must approve it before the 60-second undo window starts. Approved media may then be permanently deleted."
+              : "Anyone with access can cancel for 60 seconds. After that, eligible files are permanently removed."}
           </span>
         </div>
         <div className="review-items">
@@ -1723,11 +1854,17 @@ function ReviewDialog({
             <div key={i.id}>
               <strong>
                 {i.title} {i.year ? `(${i.year})` : ""}
+                {production && <small className="review-type"> · {i.type}</small>}
               </strong>
               <span>{bytes(i.bytes)}</span>
             </div>
           ))}
         </div>
+        {production && preview.items.filter((i) => !!i.keepBy?.length).map((i) => (
+          <p key={i.id} className="review-warning">
+            <AlertTriangle size={15} /> {i.title} is marked to keep by {i.keepBy?.map((p) => p.name).join(", ")}.
+          </p>
+        ))}
         <div className="review-stats">
           <span>
             <strong>{preview.files}</strong>{" "}
@@ -1736,10 +1873,16 @@ function ReviewDialog({
           <span>
             <strong>{bytes(preview.bytes)}</strong> logical size
           </span>
-          <span>
+          {!production && <span>
             <strong>{preview.remaining}</strong> daily files remaining
-          </span>
+          </span>}
         </div>
+        {production && preview.mode && (
+          <p className="subtle">Scope · {preview.mode === "stop" ? "Files and stop future downloads" : "Files only"}</p>
+        )}
+        {production && preview.bytes > 2e12 && (
+          <p className="error" role="alert">This request exceeds the 2 TB limit per approval. Reduce the selection before approving.</p>
+        )}
         {preview.warnings?.map((w, i) => (
           <p key={i} className="review-warning">
             <AlertTriangle size={15} />
@@ -1764,13 +1907,18 @@ function ReviewDialog({
               checked={large}
               onChange={(e) => setLarge(e.target.checked)}
             />{" "}
-            I understand this removal exceeds 250 GB.
+              {production
+                ? "I understand the scope and logical size of this removal."
+                : "I understand this removal exceeds 250 GB."}
           </label>
         )}
         {error && (
           <p role="alert" className="error">
             {error}
           </p>
+        )}
+        {production && approving && !executionEnabled && (
+          <p className="error" role="alert">Execution is unavailable. Approval is disabled until the removal service is activated.</p>
         )}
       </div>
       <div className="dialog-actions">
@@ -1780,7 +1928,7 @@ function ReviewDialog({
         <button
           className="danger-btn"
           disabled={
-            busy ||
+            busy || (production && approving && (!executionEnabled || preview.bytes > 2e12)) ||
             (!!expected && phrase !== expected) ||
             (preview.large && !large)
           }
@@ -1795,7 +1943,7 @@ function ReviewDialog({
             }
           }}
         >
-          Start 60-second window
+          {approving ? "Approve removal" : production ? "Submit request for review" : "Start 60-second window"}
         </button>
       </div>
     </Dialog>
@@ -2223,6 +2371,126 @@ function ActivityPage() {
     </>
   );
 }
+function PlexActivityPage() {
+  const { user, notify } = useApp();
+  const qc = useQueryClient();
+  const key = ["removals", user.id];
+  const history = useQuery({ queryKey: key, queryFn: getRemovalHistory, refetchInterval: 3000 });
+  const [busy, setBusy] = useState(false);
+  const [reviewing, setReviewing] = useState<{ job: Job; preview: Preview } | null>(null);
+  const [rejecting, setRejecting] = useState<Job | null>(null);
+  const refresh = async () => { await qc.invalidateQueries({ queryKey: key }); };
+  async function action(path: string, body: unknown, message: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api(path, body);
+      setRejecting(null);
+      await refresh();
+      notify(message);
+    } catch (e) {
+      notify((e as Error).message);
+      await refresh();
+    } finally { setBusy(false); }
+  }
+  async function reviewJob(job: Job) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const preview = await api<Preview>("/removals/review", { id: job.id });
+      if (typeof preview.dryRun !== "boolean") throw new Error("Removal review unavailable");
+      setReviewing({ job, preview });
+    } catch (e) { notify((e as Error).message); await refresh(); }
+    finally { setBusy(false); }
+  }
+  const jobs = history.data?.jobs || [];
+  const queue = (history.data?.queue || []).filter((j) => j.status === "awaiting_review");
+  const label = (j: Job) => ({
+    awaiting_review: "Awaiting review",
+    pending: "Approved · undo available",
+    cancelled: "Cancelled",
+    withdrawn: "Withdrawn",
+    rejected: "Rejected",
+    executing: "Executing",
+    complete: "Completed",
+    partial: "Partially completed",
+    uncertain: "Outcome uncertain",
+    blocked: "Blocked",
+  } as Record<string, string>)[j.status] || j.status.replaceAll("_", " ");
+  return (
+    <>
+      <PageHead title="Activity" sub="Track your removal requests and review the queue when authorized." />
+      <div className="warning-box"><ShieldCheck size={20} /><p>Requests require approval from a deletion admin or owner. Approval starts a 60-second undo window before permanent removal.</p></div>
+      {history.data?.executionEnabled === false && (
+        <div className="access-note"><LockKeyhole size={20} /><p>Execution is unavailable. Requests can be submitted, and approval remains disabled until the removal service is activated.</p></div>
+      )}
+      {history.isLoading ? <p className="loading">Loading activity…</p> : history.isError ? (
+        <section className="panel" role="alert">
+          <h2>Activity unavailable</h2>
+          <button className="outline-btn" onClick={() => void history.refetch()}>Retry</button>
+        </section>
+      ) : (
+        <>
+          {history.data?.canReview && (
+            <section className="panel activity-panel">
+              <div className="section-head"><h2>Review queue</h2><span className="status">{count(queue.length, "request")}</span></div>
+              {queue.length ? queue.map((j) => (
+                <div className="activity-row review-queue-row" key={j.id}>
+                  <div className="activity-symbol"><ShieldCheck size={18} /></div>
+                  <div><strong>{j.items.map((i) => i.title).join(", ")}</strong>
+                    <small>{j.actor} · {count(j.files, "file")} · {bytes(j.bytes)}</small></div>
+                  <div className="recommend-controls">
+                    <button className="primary-btn" disabled={busy} onClick={() => void reviewJob(j)}>{j.own && user.owner ? "Review my request" : "Review"}</button>
+                    <button className="outline-btn" disabled={busy} onClick={() => setRejecting(j)}>Reject</button>
+                  </div>
+                </div>
+              )) : <p className="subtle">No requests awaiting your review.</p>}
+            </section>
+          )}
+          <section className="panel activity-panel">
+            <h2>My requests</h2>
+            {jobs.length ? jobs.map((j) => (
+              <div className="activity-row review-queue-row" key={j.id}>
+                <div className="activity-symbol"><Activity size={18} /></div>
+                <div>
+                  <strong>{j.items.map((i) => i.title).join(", ")}</strong>
+                  <small>{count(j.files, "file")} · {bytes(j.bytes)}{j.status === "pending" ? " · Hold ends " + time(j.deadline) : ""}</small>
+                </div>
+                <span className={"status " + (j.status === "complete" ? "success" : "")}>{label(j)}</span>
+                {["awaiting_review", "pending"].includes(j.status) && (
+                  <button className="outline-btn" disabled={busy} onClick={() => void action("/removals/cancel", { id: j.id }, j.status === "awaiting_review" ? "Request withdrawn" : "Removal cancelled")}>
+                    {j.status === "awaiting_review" ? "Withdraw" : "Cancel"}
+                  </button>
+                )}
+              </div>
+            )) : <p className="subtle">Your submitted requests will appear here.</p>}
+          </section>
+        </>
+      )}
+      {reviewing && (
+        <ReviewDialog key={reviewing.preview.id} preview={reviewing.preview} production approving
+          executionEnabled={history.data?.executionEnabled === true && reviewing.preview.dryRun === false}
+          onClose={() => setReviewing(null)}
+          onConfirm={async (phrase, large) => {
+            const result = await api<Job>("/removals/approve", { id: reviewing.job.id, reviewId: reviewing.preview.id, phrase, large });
+            if (result.dryRun !== false) throw new Error("Removal approval unavailable");
+            setReviewing(null);
+            await refresh();
+            notify("Removal approved. The 60-second undo window has started.");
+          }} />
+      )}
+      {rejecting && (
+        <Dialog title="Reject removal request" onClose={() => setRejecting(null)}>
+          <div className="dialog-body"><p>Reject the request from {rejecting.actor} for {rejecting.items.map((i) => i.title).join(", ")}?</p></div>
+          <div className="dialog-actions">
+            <button className="outline-btn" onClick={() => setRejecting(null)}>Cancel</button>
+            <button className="danger-btn" disabled={busy} onClick={() => void action("/removals/reject", { id: rejecting.id }, "Request rejected")}>Confirm rejection</button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
 function StoragePage() {
   const { data } = useQuery({
     queryKey: ["storage"],
@@ -2361,7 +2629,8 @@ type Health = { name: string; status: string; detail: string };
 type MemberAccess = {
   id: string;
   name: string;
-  status: "pending" | "approved" | "revoked";
+  status: "pending" | "approved" | "revoked" | "available";
+  deletionAdmin?: boolean;
 };
 type MembersData = { members: MemberAccess[]; requests: MemberAccess[] };
 function PlexAccessPage() {
@@ -2375,6 +2644,19 @@ function PlexAccessPage() {
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  async function importMembers() {
+    if (busy) return;
+    setBusy("import");
+    try {
+      const result = await api<{ imported: number }>("/members/import", {});
+      await qc.invalidateQueries({ queryKey: key });
+      notify(count(result.imported, "Plex member") + " imported for review");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
   async function change(member: MemberAccess, action: "approve" | "revoke") {
     if (busy) return;
     setBusy(member.id);
@@ -2390,6 +2672,20 @@ function PlexAccessPage() {
       setBusy(null);
     }
   }
+  async function changeRole(member: MemberAccess) {
+    if (busy) return;
+    setBusy(member.id);
+    try {
+      await api("/members/role", { id: member.id, deletionAdmin: !member.deletionAdmin });
+      await qc.invalidateQueries({ queryKey: key });
+      notify(member.deletionAdmin ? "Deletion admin role removed" : "Deletion admin role granted");
+    } catch (e) {
+      notify((e as Error).message);
+      await qc.invalidateQueries({ queryKey: key });
+    } finally {
+      setBusy(null);
+    }
+  }
   const data = members.isError ? undefined : members.data;
   return (
     <>
@@ -2397,6 +2693,10 @@ function PlexAccessPage() {
         title="Manage access"
         sub="Review requests and manage access for verified Plex members."
       >
+        <div className="recommend-controls">
+        <button className="primary-btn" disabled={!!busy} onClick={() => void importMembers()}>
+          {busy === "import" ? "Importing…" : "Import Plex users"}
+        </button>
         <button
           className="outline-btn"
           disabled={members.isFetching || !!busy}
@@ -2404,10 +2704,11 @@ function PlexAccessPage() {
         >
           Refresh
         </button>
+        </div>
       </PageHead>
       <div className="access-note">
         <ShieldCheck size={21} />
-        <p>Members must have current Plex access to this server. Library browsing remains read only.</p>
+        <p>Members must have current Plex access to this server. Only the owner can manage access.</p>
       </div>
       {members.isLoading && <p className="loading">Loading access list…</p>}
       {members.isError && (
@@ -2445,8 +2746,14 @@ function PlexAccessPage() {
                   <div className="admin-row access-row">
                     <div className="access-person">
                       <span className="avatar">{member.name.slice(0, 1)}</span>
-                      <div><strong>{member.name}</strong><small>{member.id === user.id ? "Owner" : member.status === "approved" ? "Approved" : "Revoked"} · {member.id}</small></div>
+                      <div><strong>{member.name}</strong><small>{member.id === user.id ? "Owner" : member.status === "approved" ? "Approved" : member.status === "available" ? "Available" : "Revoked"}{member.deletionAdmin && member.id !== user.id ? " · Deletion admin" : ""} · {member.id}</small></div>
                     </div>
+                    <div className="recommend-controls">
+                    {member.id !== user.id && member.status === "approved" && (
+                      <button className="outline-btn" disabled={!!busy} onClick={() => void changeRole(member)}>
+                        {member.deletionAdmin ? "Remove deletion admin" : "Grant deletion admin"}
+                      </button>
+                    )}
                     {member.id === user.id ? null : member.status === "approved" ? (
                       <button className="outline-btn" disabled={!!busy}
                         onClick={() => setConfirmId(confirmId === member.id ? null : member.id)}>
@@ -2458,6 +2765,7 @@ function PlexAccessPage() {
                         {busy === member.id ? "Approving…" : "Approve"}
                       </button>
                     )}
+                    </div>
                   </div>
                   {confirmId === member.id && (
                     <div className="access-confirm" role="group" aria-label={"Confirm revoking access for " + member.name}>
@@ -2616,7 +2924,9 @@ function AccessGate({
     const real =
       session.mode === "plex" &&
       session.fixture === false &&
-      session.readOnly === true;
+      (session.readOnly === true ||
+       (session.readOnly === false && session.removalEnabled === true &&
+        session.executionEnabled === true && session.dryRun === false));
     return (
       <main className="gate">
         <div className="gate-card">
@@ -2768,8 +3078,10 @@ function BulkBar({
   items: Item[];
   selected: Set<string>;
   clear: () => void;
-  review: () => void;
+  review: (mode?: string) => void;
 }) {
+  const { demo } = useApp();
+  const [mode, setMode] = useState<"files" | "stop">("files");
   const chosen = items.filter((i) => selected.has(i.id));
   const roots = chosen.filter((i) => {
     let parent = i.parentId;
@@ -2786,14 +3098,61 @@ function BulkBar({
         <strong>{selected.size} selected</strong>
         <small>Estimated size {bytes(size)}</small>
       </div>
+      {!demo && !chosen.some((i) => i.type === "series") && (
+        <select className="field scope-select" aria-label="Removal scope" value={mode} onChange={(e) => setMode(e.target.value as "files" | "stop")}>
+          <option value="files">Files only</option>
+          <option value="stop">Files and stop future downloads</option>
+        </select>
+      )}
       <button className="outline-btn" onClick={clear}>
         Clear
       </button>
-      <button className="primary-btn" onClick={review}>
+      <button className="primary-btn" onClick={() => review(chosen.some((i) => i.type === "series") ? "stop" : mode)}>
         Review <ArrowRight size={16} />
       </button>
     </div>
   );
+}
+function RemovalSummary() {
+  const { user } = useApp();
+  const history = useQuery({
+    queryKey: ["removals", user.id],
+    queryFn: getRemovalHistory,
+    refetchInterval: 5000,
+  });
+  const jobs = history.data?.jobs || [];
+  const pending = jobs.filter((j) => j.status === "pending");
+  const requested = jobs.filter((j) => j.status === "awaiting_review");
+  const completed = jobs.filter((j) => j.status === "complete");
+  return (
+    <section className="panel removal-summary" aria-label="Removal overview">
+      <div className="section-head">
+        <div>
+          <div className="eyebrow muted-eyebrow">REMOVAL WORKSPACE</div>
+          <h2>Removal overview</h2>
+        </div>
+        <Link className="text-link" to="/activity">View activity <ArrowRight size={16} /></Link>
+      </div>
+      <p className="subtle">Requests require approval. Statistics reflect your activity and logical size, which may differ from reclaimed storage.</p>
+      {history.data?.executionEnabled === false && <p className="subtle">Execution is unavailable. Requests can still be submitted for review.</p>}
+      {history.isError ? (
+        <p role="alert" className="error">Activity unavailable. <button className="text-link" onClick={() => void history.refetch()}>Retry</button></p>
+      ) : history.isLoading ? <p className="subtle">Loading activity…</p> : (
+        <div className="removal-metrics">
+          <div><strong>{requested.length}</strong><span>Awaiting review</span></div>
+          <div><strong>{pending.length}</strong><span>Approved · undo window</span></div>
+          <div><strong>{completed.length}</strong><span>Completed removals</span></div>
+          <div><strong>{bytes(completed.reduce((n, j) => n + (j.bytes || 0), 0))}</strong><span>Completed logical size</span></div>
+        </div>
+      )}
+    </section>
+  );
+}
+async function getRemovalHistory(): Promise<RemovalHistory> {
+  const data = await api<RemovalHistory>("/removals");
+  if (typeof data.dryRun !== "boolean" || !Array.isArray(data.jobs))
+    throw new Error("Removal history unavailable");
+  return data;
 }
 function App() {
   const qc = useQueryClient(),
@@ -2809,7 +3168,11 @@ function App() {
     plex =
       session.data?.fixture === false &&
       session.data?.mode === "plex" &&
-      session.data?.readOnly === true,
+      (session.data.readOnly === true ||
+       (session.data.readOnly === false && session.data.removalEnabled === true &&
+        session.data.executionEnabled === true && session.data.dryRun === false)),
+    removalEnabled = demo || (plex && session.data?.removalEnabled === true),
+    executionEnabled = plex && session.data?.executionEnabled === true && session.data?.dryRun === false,
     authorized = !session.isError && !!user?.approved && !!user?.eligible;
   const activeIdentity = useRef<string | undefined>();
   activeIdentity.current = authorized ? user?.id : undefined;
@@ -2879,6 +3242,14 @@ function App() {
       else n.add(id);
       return n;
     });
+  const selectMany = (ids: string[]) => {
+    setSelected((old) => {
+      const n = new Set(old);
+      if (ids.every((id) => n.has(id))) ids.forEach((id) => n.delete(id));
+      else ids.forEach((id) => n.add(id));
+      return n;
+    });
+  };
   const review = async (ids: string[], mode?: string) => {
     const requestedBy = activeIdentity.current;
     if (!requestedBy) return;
@@ -2888,8 +3259,9 @@ function App() {
         (items.some((i) => ids.includes(i.id) && i.type === "series")
           ? "stop"
           : "files");
-      const p = await api<Preview>("/preview", { ids, mode: chosenMode });
-      if (activeIdentity.current === requestedBy) setPreview(p);
+      const p = await api<Preview>(demo ? "/preview" : "/removals/preview", { ids, mode: chosenMode });
+      if (!demo && typeof p.dryRun !== "boolean") throw new Error("Removal preview unavailable");
+      if (activeIdentity.current === requestedBy) setPreview({ ...p, mode: p.mode || (chosenMode === "stop" ? "stop" : "files") });
     } catch (e) {
       if (activeIdentity.current === requestedBy) notify((e as Error).message);
     }
@@ -2938,10 +3310,13 @@ function App() {
     demo,
     memberManagement: session.data?.memberManagement === true,
     keepEnabled: session.data?.keepEnabled === true && !demo,
+    removalEnabled,
+    executionEnabled,
     artRevision: catalog.dataUpdatedAt,
     items,
     selected,
     toggle,
+    selectMany,
     clear: () => setSelected(new Set()),
     notify,
     review,
@@ -2950,7 +3325,7 @@ function App() {
   return (
     <ctx.Provider value={ctxValue}>
       <div className="app-shell">
-        <Sidebar user={user} demo={demo} memberManagement={ctxValue.memberManagement} keepEnabled={ctxValue.keepEnabled} storage={storage.data} />
+        <Sidebar user={user} demo={demo} memberManagement={ctxValue.memberManagement} keepEnabled={ctxValue.keepEnabled} removalEnabled={removalEnabled} storage={storage.data} />
         <div className="workspace">
           <Header user={user} />
           <main
@@ -3013,7 +3388,7 @@ function App() {
                 />
                 <Route
                   path="/activity"
-                  element={demo ? <ActivityPage /> : <Link to="/" />}
+                  element={removalEnabled ? demo ? <ActivityPage /> : <PlexActivityPage /> : <Link to="/" />}
                 />
                 <Route
                   path="/storage"
@@ -3049,32 +3424,35 @@ function App() {
                 <button onClick={() => catalog.refetch()}>Retry</button>
               </p>
             )}
-            {demo && selected.size > 0 && (
+            {removalEnabled && selected.size > 0 && (
               <BulkBar
                 items={items}
                 selected={selected}
                 clear={() => setSelected(new Set())}
-                review={() => review([...selected])}
+                review={(mode) => void review([...selected], mode)}
               />
             )}
           </main>
         </div>
         <MobileNav />
       </div>
-      {demo && preview && (
+      {removalEnabled && preview && (
         <ReviewDialog
           preview={preview}
+          production={!demo}
+          executionEnabled={executionEnabled}
           onClose={() => setPreview(null)}
           onConfirm={async (phrase, largeConfirmed) => {
-            await api("/confirm", {
+            const result = await api<Job>(demo ? "/confirm" : "/removals/confirm", {
               previewId: preview.id,
               phrase,
-              largeConfirmed,
+              ...(demo ? { largeConfirmed } : { large: largeConfirmed }),
             });
+            if (!demo && typeof result.dryRun !== "boolean") throw new Error("Removal request unavailable");
             setPreview(null);
             setSelected(new Set());
             refresh();
-            notify("Removal scheduled. Cancel in Activity within 60 seconds.");
+            notify(demo ? "Removal scheduled. Cancel in Activity within 60 seconds." : "Request submitted for review. View it in Activity.");
             navigate("/activity");
           }}
         />

@@ -20,9 +20,10 @@ var (
 )
 
 type Member struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Status        string `json:"status"`
+	DeletionAdmin bool   `json:"deletionAdmin"`
 }
 type memberStore struct {
 	mu      sync.Mutex
@@ -67,14 +68,16 @@ func openMemberStore(dir string) (*memberStore, error) {
 		return nil, ErrMemberState
 	}
 	for id, m := range data.Members {
-		if !validID(id) || m.ID != id || !validStatus(m.Status) || cleanName(m.Name) != m.Name || m.Name == "" {
+		if !validID(id) || m.ID != id || !validStatus(m.Status) || (m.DeletionAdmin && m.Status != "approved") || cleanName(m.Name) != m.Name || m.Name == "" {
 			return nil, ErrMemberState
 		}
 	}
 	s.entries = data.Members
 	return s, nil
 }
-func validStatus(s string) bool { return s == "pending" || s == "approved" || s == "revoked" }
+func validStatus(s string) bool {
+	return s == "available" || s == "pending" || s == "approved" || s == "revoked"
+}
 func cleanName(s string) string {
 	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -143,12 +146,14 @@ func baseApproved(a approvals, id string) bool {
 func (a *Auth) applyApproval(id Identity, base approvals) Identity {
 	id.Owner = id.ID == base.Owner
 	id.Approved = baseApproved(base, id.ID)
+	id.DeletionAdmin = false
 	id.AccessRequested = false
 	if a.store != nil && !id.Owner {
 		a.store.mu.Lock()
 		m, ok := a.store.entries[id.ID]
 		a.store.mu.Unlock()
 		if ok {
+			id.DeletionAdmin = m.DeletionAdmin && m.Status == "approved"
 			switch m.Status {
 			case "approved":
 				id.Approved = true
@@ -157,6 +162,9 @@ func (a *Auth) applyApproval(id Identity, base approvals) Identity {
 			case "pending":
 				id.Approved = false
 				id.AccessRequested = true
+			case "available":
+				// An imported account never grants access.
+				id.Approved = baseApproved(base, id.ID)
 			}
 		}
 	}
@@ -257,6 +265,9 @@ func (a *Auth) SetMember(r *http.Request, target, status string) error {
 			return ErrMemberInput
 		}
 		m = Member{ID: target, Name: "Plex member " + target}
+	}
+	if status != "approved" || m.Status != "approved" {
+		m.DeletionAdmin = false
 	}
 	m.Status = status
 	next := copyMembers(a.store.entries)

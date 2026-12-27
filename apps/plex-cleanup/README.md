@@ -1,6 +1,6 @@
 # Plex Cleanup
 
-A standalone Go service with an embedded React interface. Local demo mode uses synthetic fixtures and SQLite. Plex mode provides authenticated, read-only catalog and artwork access. Media removal and manager writes are unavailable. Demo sign-in is simulated and must never be exposed publicly.
+A standalone Go service with an embedded React interface. Local demo mode uses synthetic fixtures and SQLite. Plex mode provides authenticated, read-only catalog and artwork access. Manager writes default to disabled. Enabling live removal allows approved requests to delete media through Radarr and Sonarr. Demo sign-in is simulated and must never be exposed publicly.
 
 ## Local development
 
@@ -15,7 +15,7 @@ PURGE_MODE=demo go run .
 
 Open [http://127.0.0.1:8788](http://127.0.0.1:8788). The default bind address is loopback. Set `PURGE_DB` to choose the SQLite file and `PURGE_ADDR` to change the listen address. Keep the fixture service on loopback. The default database is `./data/purge.db`. Use a separate temporary database for each test run.
 
-Rebuild the interface before rebuilding or testing the service because Go embeds `dist/`. Demo mode uses a single process and one durable database. Do not run multiple instances against the same state. Demo sign-in and removal actions are synthetic. For real Plex access, follow [DEPLOYMENT.md](DEPLOYMENT.md) separately. Plex mode is read-only and cannot remove media or write to managers.
+Rebuild the interface before rebuilding or testing the service because Go embeds `dist/`. Demo mode uses a single process and one durable database. Do not run multiple instances against the same state. Demo sign-in and removal actions are synthetic. For real Plex access, follow [DEPLOYMENT.md](DEPLOYMENT.md) separately. Keep live removal disabled until the manager mappings and approval workflow have been tested with disposable media.
 
 ## Local browser smoke test
 
@@ -54,13 +54,13 @@ For an authorized update, verify the replacement image digest and configuration.
 
 `internal/catalog` provides a pure matching function for trusted synthetic evidence. It requires an explicitly allowed library and service, contained paths under separately configured roots, matching stable external IDs and sizes, unique manager file IDs, and exact episode scope for shared files. Hard links require explicit evidence that other links are safe.
 
-This package does not discover roots, inspect inodes or links, fetch manager inventories, or authorize mutations. A live adapter would need to establish complete and fresh inventory, verify file identity and link evidence, and independently recheck authorization and scope before any change. No live manager adapter or write integration is available.
+The live executor rechecks manager inventory, file identity and review permissions. Keep live removal disabled until you verify the mappings. A read only mount does not prevent manager API calls from deleting files.
 
-The bounded read-only decoders in `internal/catalog` accept Plex library and playback XML and Radarr and Sonarr JSON bodies supplied by a future adapter. Unsupported playback formats fail closed. The caller must verify response origin, pagination, completeness, relationships and freshness. The decoders do not fetch data or establish authorization.
+## Private Plex deployment
 
-## Private Plex read-only deployment
+The production image defaults to `PURGE_MODE=plex`. Catalog requests use the signed in member’s Plex token. Shared history and live execution use a separate server credential. See [deployment instructions](DEPLOYMENT.md) for the distinction between preview and live mode. The container never needs the Docker socket.
 
-The production image defaults to `PURGE_MODE=plex` and fails startup without valid Plex configuration. It uses the signed-in user's server token in request headers. No shared Plex token, media mount or Docker socket is needed. The approval file contains stable account IDs, with the owner ID separately configured. Keep it outside source control in a dedicated directory mounted read-only. Restrict the file to the service user. Mounting the directory allows atomic file replacement during revocation.
+The approval file contains stable account IDs, with the owner ID separately configured. Keep it outside source control in a dedicated directory mounted read-only. Restrict the file to the service user. Mounting the directory allows atomic file replacement during revocation.
 
 `deploy/compose.production.example.yml` illustrates a private network with no published backend ports. The example requires a verified private image digest, private network, origin, Plex server identity and section allowlist. The SWAG example permits loopback only. Verify real client IP handling, firewall policy, DNS, certificate renewal, and private routing before adding specific approved addresses. Block public forwarding at the firewall or routing boundary, since a local proxy can make public traffic appear to come from loopback. The Unraid template requires the same private network and read-only approval-file mount. None of these examples activates a service.
 

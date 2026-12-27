@@ -27,6 +27,18 @@ try {
     });
     context.setDefaultTimeout(60000);
     let state = "signed-out";
+    let removalOn = false;
+    let executeOn = false;
+    const removalJobs = [];
+    let previewIds = [];
+    const currentId = () => state === "owner" ? "synthetic-owner" : state === "reviewer" ? "synthetic-reviewer" : "synthetic-user";
+    const makePreview = (id = "preview-1") => ({
+      id, items: previewIds.map((key) => items.find((i) => i.id === key)).filter(Boolean),
+      files: previewIds.length, bytes: previewIds.length * 1000, warnings: ["Logical size may differ from reclaimed storage."],
+      required: previewIds.length > 1 ? "DELETE" : "none", large: false,
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      dryRun: !executeOn, mode: "files",
+    });
     const calls = [];
     const access = [
       { id: "synthetic-request", name: "Requested member", status: "pending" },
@@ -60,9 +72,10 @@ try {
           state === "signed-out"
             ? null
             : {
-                id: state === "owner" ? "synthetic-owner" : "synthetic-user",
+                id: currentId(),
                 name: state === "owner" ? "Test owner" : "Test member",
                 owner: state === "owner",
+                deletionAdmin: state === "reviewer",
                 eligible: true,
                 approved: !["restricted", "requestable", "pending"].includes(state),
                 accessRequested: state === "pending",
@@ -71,11 +84,71 @@ try {
           return route.fulfill({ json: { user, fixture: false } });
         return route.fulfill({
           json: {
-            user, fixture: false, mode: "plex", readOnly: true,
+            user, fixture: false, mode: "plex", readOnly: !executeOn,
             memberManagement: state !== "restricted",
             keepEnabled: state === "keeps",
+            removalEnabled: removalOn,
+            executionEnabled: executeOn,
+            dryRun: !executeOn,
           },
         });
+      }
+      if (url.pathname.startsWith("/api/removals")) {
+        assert(removalOn, "removal API requested while disabled");
+        const path = url.pathname;
+        if (path === "/api/removals") {
+          assert.equal(route.request().method(), "GET");
+          const canReview = state === "owner" || state === "reviewer";
+          return route.fulfill({ json: {
+            jobs: removalJobs.filter((j) => j.actorId === currentId()).map((j) => ({ ...j, own: true })),
+            queue: canReview ? removalJobs.filter((j) => j.status === "awaiting_review" && (state === "owner" || j.actorId !== currentId())).map((j) => ({ ...j, own: j.actorId === currentId() })) : [],
+            canReview, executionEnabled: executeOn, dryRun: !executeOn,
+          } });
+        }
+        assert.equal(route.request().method(), "POST");
+        const body = route.request().postDataJSON();
+        if (path === "/api/removals/preview") {
+          previewIds = body.ids;
+          assert(["files", "stop"].includes(body.mode));
+          return route.fulfill({ json: makePreview() });
+        }
+        if (path === "/api/removals/confirm") {
+          const job = { id: "job-" + (removalJobs.length + 1), actor: currentId(), actorId: currentId(),
+            items: makePreview().items, files: previewIds.length, bytes: previewIds.length * 1000,
+            status: "awaiting_review", deadline: "", dryRun: !executeOn };
+          removalJobs.push(job);
+          return route.fulfill({ json: job });
+        }
+        if (path === "/api/removals/cancel") {
+          const job = removalJobs.find((j) => j.id === body.id && j.actorId === currentId());
+          assert(job);
+          job.status = job.status === "awaiting_review" ? "withdrawn" : "cancelled";
+          return route.fulfill({ json: job });
+        }
+        if (path === "/api/removals/review") {
+          assert(["owner", "reviewer"].includes(state));
+          const job = removalJobs.find((j) => j.id === body.id);
+          assert(job && (state === "owner" || job.actorId !== currentId()));
+          previewIds = job.items.map((i) => i.id);
+          return route.fulfill({ json: makePreview("review-1") });
+        }
+        if (path === "/api/removals/approve") {
+          assert(executeOn && ["owner", "reviewer"].includes(state));
+          const job = removalJobs.find((j) => j.id === body.id);
+          assert(job && (state === "owner" || job.actorId !== currentId()));
+          assert.equal(body.reviewId, "review-1");
+          job.status = "pending";
+          job.deadline = new Date(Date.now() + 60000).toISOString();
+          job.dryRun = false;
+          return route.fulfill({ json: job });
+        }
+        if (path === "/api/removals/reject") {
+          const job = removalJobs.find((j) => j.id === body.id);
+          assert(job && ["owner", "reviewer"].includes(state));
+          job.status = "rejected";
+          return route.fulfill({ json: job });
+        }
+        throw new Error("Unexpected removal API call " + path);
       }
       if (url.pathname === "/api/access-request") {
         assert.equal(route.request().method(), "POST");
@@ -97,6 +170,21 @@ try {
         return route.fulfill({
           json: { members: access, requests: access.filter((m) => m.status === "pending") },
         });
+      }
+      if (url.pathname === "/api/members/import") {
+        assert.equal(state, "owner");
+        assert.equal(route.request().method(), "POST");
+        access.push({ id: "synthetic-available", name: "Imported member", status: "available", deletionAdmin: false });
+        return route.fulfill({ json: { imported: 1 } });
+      }
+      if (url.pathname === "/api/members/role") {
+        assert.equal(state, "owner");
+        assert.equal(route.request().method(), "POST");
+        const { id, deletionAdmin } = route.request().postDataJSON();
+        const member = access.find((m) => m.id === id);
+        assert.equal(member?.status, "approved");
+        member.deletionAdmin = deletionAdmin;
+        return route.fulfill({ json: { ok: true } });
       }
       if (["/api/members/approve", "/api/members/revoke"].includes(url.pathname)) {
         assert.equal(state, "owner");
@@ -154,6 +242,13 @@ try {
     await page.getByRole("link", { name: "Profile for Test owner" }).click();
     await page.locator(".profile-links").getByRole("link", { name: "Manage access" }).click();
     await page.getByRole("heading", { name: "Manage access" }).waitFor();
+    await page.getByRole("button", { name: "Import Plex users" }).click();
+    const importedRow = page.locator(".access-row").filter({ hasText: "Imported member" });
+    await importedRow.getByText(/^Available · /).waitFor();
+    await importedRow.getByRole("button", { name: "Approve" }).click();
+    await importedRow.getByRole("button", { name: "Grant deletion admin" }).click();
+    await importedRow.getByRole("button", { name: "Remove deletion admin" }).click();
+    await importedRow.getByRole("button", { name: "Grant deletion admin" }).waitFor();
     const requestRow = page.locator(".access-row").filter({ hasText: "Requested member" });
     await requestRow.getByRole("button", { name: "Approve" }).click();
     await page.getByText("No pending access requests.").waitFor();
@@ -225,6 +320,10 @@ try {
       "stale catalog visible after denial",
     );
     state = "approved";
+    await page.reload();
+    await page.getByRole("heading", { name: "Library overview" }).waitFor();
+    removalOn = true;
+    executeOn = true;
     await page.reload();
     await page.getByRole("heading", { name: "Library overview" }).waitFor();
     await page.getByRole("link", { name: "Profile for Test member" }).click();

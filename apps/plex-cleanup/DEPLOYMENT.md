@@ -1,6 +1,6 @@
-# Private read-only deployment
+# Private Plex deployment
 
-Plex mode exposes an authenticated catalog and artwork. It cannot delete media or write to managers. Demo mode contains synthetic data and must remain isolated.
+Plex mode exposes an authenticated catalog and artwork. The example configuration disables manager writes. Live removal is a separate opt in and can permanently delete media. Demo mode contains synthetic data and must remain isolated.
 
 ## Prepare
 
@@ -26,8 +26,48 @@ Validate the nginx configuration and TLS certificate before an authorized reload
 
 ## Validate and operate
 
-Validate the rendered configuration before starting the service. After authorized activation, check that signed-out and unapproved accounts cannot access the catalog, approved accounts see only allowed sections, and artwork remains scoped. Confirm media and manager mutation endpoints are unavailable.
+Validate the rendered configuration before starting the service. After authorized activation, check that signed-out and unapproved accounts cannot access the catalog, approved accounts see only allowed sections, and artwork remains scoped. In preview mode, verify that approval is unavailable.
 
 With state enabled, a signed-in Plex member can request access after server membership and library access are verified. The verified owner can approve or revoke requests. Revocation takes effect on the next authorization check. Favorites and membership decisions are stored in the dedicated application state directory. They do not modify Plex media. Check that favorites are scoped to authorized members and persist after restart. Restarting the service expires its sessions.
 
 For rollback, stop only this service and remove its proxy route after validating the proxy configuration. Preserve private evidence and application state securely. Keep the deployed image pinned to its verified immutable digest. Back up state before changing versions and avoid opening the same state from multiple instances. No media changes are performed by this service.
+
+## Staging removal requests
+
+Run `npm run build`, `go vet ./...`, `go test ./...` and `npm run test:live-smoke` on a host with loopback access and Playwright Chromium. Use a separate state directory and disposable test libraries for integration testing.
+
+Set `PURGE_STATE_DIR` to the persistent private state directory. Mount a private JSON file owned by the service UID with mode 0600 at `PURGE_MANAGER_CONFIG_FILE` (set this variable to its absolute container path). Replace the example values with verified section IDs and matching directory roots. Mount the corresponding media directories read only at the local roots.
+
+```json
+{
+  "version": 1,
+  "services": {
+    "radarr": {"url":"http://radarr:7878","apiKey":"REPLACE"},
+    "sonarr": {"url":"http://sonarr:8989","apiKey":"REPLACE"}
+  },
+  "libraries": [
+    {"library":"1","service":"radarr","plexRoot":"/data/Movies","managerRoot":"/media/Media/Movies","localRoot":"/media/Movies"},
+    {"library":"2","service":"sonarr","plexRoot":"/data/TV","managerRoot":"/media/Media/TV","localRoot":"/media/TV"}
+  ]
+}
+```
+
+Leave `PURGE_LIVE_REMOVALS` unset for previews. Check the signed out catalog denial and verify previews against manager records. Review existing requests before changing modes. Live mode requires `PURGE_LIVE_REMOVALS=true` and `PURGE_PLEX_TOKEN_FILE` pointing to a private service owned token file with mode 0600. A read only media mount still allows deletion through manager APIs. Verify approval, cancellation and final manager state with disposable media before production use.
+
+To stop dispatch, stop the service, unset the live flag and restart. Due requests can become blocked. Reconcile uncertain results with the managers before submitting another request. Restarting cannot undo deletion.
+
+## Shared library activity
+
+Run `bash scripts/check-release.sh` from the app directory on a Mac with Node 24, Go, Python, installed npm packages and Chrome. This uses local fixtures and does not deploy.
+
+Approved members can see play counts, viewer names and requesters for titles in their authorized catalog. The app reads Plex history using the verified server credential at `PURGE_PLEX_TOKEN_FILE` even when live removal is off. Use an owner token in a private file owned by UID 65532, mode 0600, mounted read only. Include an additional `overseerr` service with `url` and `apiKey` in the manager configuration for original requesters. Network access to each configured manager is required. No media filesystem mount is required for library activity alone.
+
+The five minute cache holds server activity in memory. Counts reflect retained Plex history, including repeat plays. Shows aggregate episode plays. The earliest nondeclined request uses the lowest retained Overseerr request ID. The first retained download import for a movie or series may differ from download completion. Missing sources, lost history and unmatched external IDs can leave gaps. Import and requester matching requires external Plex GUIDs. None of these fields authorize removal.
+
+The older Tower launcher archives HEAD only and omits the history and manager configuration. Do not use it to deploy uncommitted work. Test shared metadata with live removal disabled before testing manager writes on disposable media.
+
+## Tower upgrade
+
+From the app directory in the original maintenance workspace, run `bash scripts/check-release.sh` and `bash scripts/deploy-tower.sh`. The launcher requires the existing SSH master and private diagnostic files outside this repository. It packages the current working tree and preserves the previous container. Check the activity page, playback history, section mappings and a representative removal preview. No approval is required to inspect a preview.
+
+Run `bash scripts/deploy-tower.sh --enable-live-removals` only after verifying the preview. This requires the same source fingerprint. Approved jobs can delete media following the undo window. After the live service passes its checks, the launcher removes older stopped Purge backups while retaining the previous container, images, data and volumes. It leaves unrelated containers alone. To return to preview, resolve any pending jobs and run the default launcher again.

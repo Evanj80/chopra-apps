@@ -512,15 +512,23 @@ func main() {
 	if mode == "plex" {
 		p, e := newProduction()
 		if e != nil {
-			log.Fatal("Invalid Plex read-only configuration")
+			log.Fatal("Invalid Plex configuration")
 		}
+		stop, err := p.startRemovalWorker()
+		if err != nil {
+			log.Fatal("Removal worker unavailable")
+		}
+		defer stop()
 		addr := os.Getenv("PURGE_ADDR")
 		if addr == "" {
 			addr = "127.0.0.1:8788"
 		}
 		srv := &http.Server{Addr: addr, Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
-		log.Print("Plex read-only service listening")
-		log.Fatal(srv.ListenAndServe())
+		log.Print("Plex service listening")
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Print(err)
+		}
+		return
 	}
 	if mode != "" && mode != "demo" {
 		log.Fatal("Invalid PURGE_MODE")

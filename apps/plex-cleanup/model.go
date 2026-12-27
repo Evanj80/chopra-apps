@@ -34,6 +34,11 @@ type MediaVersion struct {
 	Parts      int      `json:"parts,omitempty"`
 }
 type Item struct {
+	Plays         *int           `json:"plays,omitempty"`
+	ViewerCount   *int           `json:"viewerCount,omitempty"`
+	Viewers       []string       `json:"viewers,omitempty"`
+	ImportedAt    string         `json:"importedAt,omitempty"`
+	LastPlayed    string         `json:"lastPlayed,omitempty"`
 	MediaVersions []MediaVersion `json:"mediaVersions,omitempty"`
 	ID            string         `json:"id"`
 	Title         string         `json:"title"`
@@ -73,19 +78,27 @@ type Record struct {
 	Removed bool     `json:"removed"`
 }
 type File struct {
-	ID          string
-	Bytes       int64
-	Parent      string
-	Managed     bool
-	Identity    string
-	Playing     bool
-	Importing   bool
-	Safe        bool
-	Hardlink    bool
-	Removed     bool
-	PlexVisible bool
-	Monitoring  bool
-	Failure     string
+	Library             string  `json:"-"`
+	ManagerPath         string  `json:"-"`
+	FilesystemIdentity  string  `json:"-"`
+	OverseerrRequestIDs []int64 `json:"-"`
+	Manager             string  `json:"-"`
+	ManagerRecordID     int64   `json:"-"`
+	ManagerFileID       int64   `json:"-"`
+	ID                  string
+	Bytes               int64
+	Parent              string
+	Managed             bool
+	Identity            string
+	Playing             bool
+	Importing           bool
+	Safe                bool
+	Hardlink            bool
+	LinkUnknown         bool
+	Removed             bool
+	PlexVisible         bool
+	Monitoring          bool
+	Failure             string
 }
 type Preview struct {
 	ID          string    `json:"id"`

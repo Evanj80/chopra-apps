@@ -31,6 +31,7 @@ type Identity struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
 	Owner           bool     `json:"owner"`
+	DeletionAdmin   bool     `json:"deletionAdmin"`
 	Approved        bool     `json:"approved"`
 	Eligible        bool     `json:"eligible"`
 	AccessRequested bool     `json:"accessRequested"`

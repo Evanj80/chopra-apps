@@ -99,6 +99,16 @@ func sameEpisodes(a, b []string) bool {
 // stable external ID, and a unique manager record/file identity. Candidates
 // must be the complete trusted inventory for this service and library.
 func Resolve(mapping Mapping, plex File, candidates []File) (Match, error) {
+	return resolve(mapping, plex, candidates, false)
+}
+
+// ResolvePreview verifies catalog identity and file metadata only. It makes no
+// claim about filesystem links or deletion safety.
+func ResolvePreview(mapping Mapping, plex File, candidates []File) (Match, error) {
+	return resolve(mapping, plex, candidates, true)
+}
+
+func resolve(mapping Mapping, plex File, candidates []File, preview bool) (Match, error) {
 	if !mapping.Allowed || mapping.Library == "" || mapping.Service == "" ||
 		plex.Library != mapping.Library ||
 		!((mapping.Service == "radarr" && plex.Kind == "movie") ||
@@ -151,7 +161,7 @@ func Resolve(mapping Mapping, plex File, candidates []File) (Match, error) {
 	}
 	if plex.Size <= 0 || plex.Size != found.Size || !sameEpisodes(plex.Episodes, found.Episodes) ||
 		(plex.Identity != "" && found.Identity != "" && plex.Identity != found.Identity) ||
-		found.LinkCount < 1 || (found.LinkCount > 1 && !found.SafeOtherLinks) {
+		(!preview && (found.LinkCount < 1 || (found.LinkCount > 1 && !found.SafeOtherLinks))) {
 		return Match{}, ErrEvidence
 	}
 	return Match{RecordID: found.RecordID, FileID: found.FileID, RelativePath: rel, Hardlinked: found.LinkCount > 1}, nil
