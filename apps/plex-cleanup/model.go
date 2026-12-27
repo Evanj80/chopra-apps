@@ -34,6 +34,10 @@ type MediaVersion struct {
 	Parts      int      `json:"parts,omitempty"`
 }
 type Item struct {
+	MyPlays       int            `json:"myPlays,omitempty"`
+	MyLast        string         `json:"myLast,omitempty"`
+	RequestCount  int            `json:"requestCount,omitempty"`
+	MyRequests    []string       `json:"myRequests,omitempty"`
 	Plays         *int           `json:"plays,omitempty"`
 	ViewerCount   *int           `json:"viewerCount,omitempty"`
 	Viewers       []string       `json:"viewers,omitempty"`

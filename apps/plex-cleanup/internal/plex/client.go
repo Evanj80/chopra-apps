@@ -48,6 +48,8 @@ type MediaVersion struct {
 	Parts      int      `json:"parts,omitempty"`
 }
 type Item struct {
+	ViewCount     int            `json:"-"`
+	LastViewed    int64          `json:"-"`
 	External      []string       `json:"-"`
 	Bytes         int64          `json:"bytes,omitempty"`
 	Files         int            `json:"files,omitempty"`
@@ -184,6 +186,8 @@ type plexMedia struct {
 	Parts      []plexPart `xml:"Part"`
 }
 type plexEntry struct {
+	ViewCount  int    `xml:"viewCount,attr"`
+	LastViewed int64  `xml:"lastViewedAt,attr"`
 	Account    string `xml:"accountID,attr"`
 	HistoryKey string `xml:"historyKey,attr"`
 	Viewed     int64  `xml:"viewedAt,attr"`
@@ -392,6 +396,10 @@ func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error)
 		if e.Index != nil {
 			item.Index = *e.Index
 		}
+		if e.Type == "movie" || e.Type == "episode" {
+			item.ViewCount = max(0, e.ViewCount)
+			item.LastViewed = e.LastViewed
+		}
 		item.External = []string{e.GUID}
 		for _, g := range e.GUIDs {
 			item.External = append(item.External, g.ID)
@@ -487,6 +495,8 @@ func (c *Client) Catalog(ctx context.Context, sections []string) ([]Item, error)
 				}
 			}
 			j := index[parent]
+			items[j].ViewCount += items[i].ViewCount
+			items[j].LastViewed = max(items[j].LastViewed, items[i].LastViewed)
 			for _, a := range items[i].Audio {
 				items[j].Audio = appendUnique(items[j].Audio, a)
 			}
@@ -596,14 +606,19 @@ func (c *Client) History(ctx context.Context) ([]Play, map[string]string, error)
 		defer resp.Body.Close()
 		var a struct {
 			Accounts []struct {
-				ID   string `xml:"id,attr"`
-				Name string `xml:"name,attr"`
+				ID       string `xml:"id,attr"`
+				Name     string `xml:"name,attr"`
+				Title    string `xml:"title,attr"`
+				Username string `xml:"username,attr"`
 			} `xml:"Account"`
 		}
 		if xml.NewDecoder(io.LimitReader(resp.Body, maxXML)).Decode(&a) == nil {
 			for _, v := range a.Accounts {
-				if v.Name != "" && !strings.Contains(v.Name, "@") {
-					names[v.ID] = v.Name
+				for _, n := range []string{v.Title, v.Name, v.Username} {
+					if n != "" && n != v.ID && !strings.Contains(n, "@") {
+						names[v.ID] = n
+						break
+					}
 				}
 			}
 		}

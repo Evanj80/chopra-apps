@@ -27,6 +27,8 @@ type authService interface {
 	CheckArtwork(*http.Request) (plexauth.Identity, error)
 }
 type catalogCache struct {
+	previewItems []plex.Item
+	previewUntil time.Time
 	client       *plex.Client
 	token        string
 	sections     []string
@@ -278,7 +280,7 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				problem(w, 503, "Catalog cache at capacity")
 				return
 			}
-			p.cache[key] = catalogCache{client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items), itemSections: itemSections}
+			p.cache[key] = catalogCache{previewItems: previewSnapshot(items), previewUntil: now.Add(5 * time.Minute), client: client, token: u.ServerToken, sections: append([]string{}, u.Sections...), expires: now.Add(30 * time.Minute), items: len(items), itemSections: itemSections}
 			p.mu.Unlock()
 		}
 		keeps := p.keep.snapshot(p.config.ServerID)
@@ -315,8 +317,8 @@ func (p *production) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, item)
 		}
-		p.insights.apply(r.Context(), p.managers, items, out)
-		respond(w, 200, map[string]any{"items": out})
+		unique := p.insights.apply(r.Context(), p.managers, items, out, u.ID)
+		respond(w, 200, map[string]any{"items": out, "uniqueViewers": unique})
 		return
 	}
 	p.mu.Lock()

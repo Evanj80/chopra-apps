@@ -32,6 +32,7 @@ import {
   Tv,
   Star,
   Activity,
+  ChartColumn,
   Search,
   ChevronRight,
   ChevronLeft,
@@ -87,6 +88,7 @@ type Item = {
   languages?: string[];
   addedAt?: string;
   requester?: string;
+  myPlays?: number; myLast?:string; myRequests?:string[]; requestCount?:number;
   plays?: number;
   viewerCount?: number;
   viewers?: string[];
@@ -177,8 +179,9 @@ class ApiError extends Error {
     super(message);
   }
 }
-async function api<T>(path: string, body?: unknown): Promise<T> {
+async function api<T>(path: string, body?: unknown, signal?:AbortSignal): Promise<T> {
   const res = await fetch("/api" + path, {
+    signal,
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
@@ -236,6 +239,7 @@ const navItems = [
   { to: "/movies", label: "Movies", icon: Clapperboard },
   { to: "/shows", label: "TV Shows", icon: Tv },
   { to: "/starred", label: "Starred", icon: Star },
+  { to: "/insights", label:"Insights",icon:ChartColumn },
   { to: "/activity", label: "Activity", icon: Activity },
 ];
 const ctx = createContext<{
@@ -296,7 +300,7 @@ function Sidebar({
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav">
         {navItems
-          .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
+          .filter((n) => n.to==="/insights" ? !demo : demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
           .map(({ to, label, icon: I }) => (
             <NavLink
               key={to}
@@ -423,7 +427,7 @@ function MobileNav() {
   return (
     <nav className="mobile-nav" aria-label="Main navigation">
       {navItems
-        .filter((n) => demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
+        .filter((n) => n.to==="/insights" ? !demo : demo || ["/", "/movies", "/shows"].includes(n.to) || (keepEnabled && n.to === "/starred") || (removalEnabled && n.to === "/activity"))
         .map(({ to, label, icon: I }) => (
           <NavLink
             end={to === "/"}
@@ -620,6 +624,219 @@ function PlexHome() {
     </>
   );
 }
+function Insights({ unique }: { unique?: number | null }) {
+  const { items, user } = useApp();
+  const [view, setView] = useState("old");
+  const [limit, setLimit] = useState(30);
+  const titles = useMemo(
+    () => items.filter((i) => i.type === "movie" || i.type === "series"),
+    [items],
+  );
+  const seen = titles.filter((i) => i.plays != null);
+  const unwatched = seen.filter((i) => i.plays === 0);
+  const old = unwatched
+    .filter(
+      (i) =>
+        i.importedAt && Date.parse(i.importedAt) < Date.now() - 90 * 86400000,
+    )
+    .sort((a, b) => libraryOrder(a, b, "earliest"));
+  const requested = titles
+    .filter((i) => i.requestCount)
+    .sort(
+      (a, b) =>
+        b.requestCount! - a.requestCount! || libraryOrder(a, b, "least"),
+    );
+  const mine = titles
+    .filter((i) => i.myPlays || i.myLast)
+    .sort((a, b) => (b.myLast || "").localeCompare(a.myLast || ""));
+  const history = titles
+    .flatMap((item) => (item.myRequests || []).map((when) => ({ item, when })))
+    .sort((a, b) => b.when.localeCompare(a.when));
+  const total = titles.reduce((n, i) => n + (i.bytes || 0), 0);
+  const tabs = [
+    ["old", "Unwatched over 90 days", old.length],
+    ["popular", "Requests vs. plays", requested.length],
+    ["mine", "My viewing", mine.length],
+    ["history", "My requests", history.length],
+  ] as const;
+  const rows =
+    view === "history"
+      ? history
+      : (view === "old" ? old : view === "popular" ? requested : mine).map(
+          (item) => ({ item, when: "" }),
+        );
+  const metrics = [
+    [
+      "Library size",
+      total ? bytes(total) : "Unknown",
+      count(titles.length, "title"),
+    ],
+    [
+      "Recorded plays",
+      seen.length
+        ? seen.reduce((n, i) => n + i.plays!, 0).toLocaleString()
+        : "Unknown",
+      "Includes episode plays",
+    ],
+    [
+      "Unique viewers",
+      unique?.toLocaleString() ?? "Unknown",
+      "Distinct Plex accounts",
+    ],
+    [
+      "Unwatched",
+      seen.length ? unwatched.length.toLocaleString() : "Unknown",
+      "No recorded plays",
+    ],
+  ];
+  return (
+    <>
+      <PageHead
+        title="Insights"
+        sub="Movies and series in your Plex library. Each series counts once."
+      />
+      <div className="insight-grid">
+        {metrics.map(([label, value, caption]) => (
+          <div className="panel" key={label}>
+            <span>{label}</span>
+            <strong>{value}</strong>
+            <small>{caption}</small>
+          </div>
+        ))}
+      </div>
+      <div className="insight-choices">
+        {tabs.map(([id, label, n]) => (
+          <button
+            key={id}
+            aria-pressed={view === id}
+            onClick={() => {
+              setView(id);
+              setLimit(30);
+            }}
+          >
+            {label} <span>{n}</span>
+          </button>
+        ))}
+      </div>
+      <section className="panel insight-list">
+        <h2>
+          {view === "old"
+            ? "Oldest imports without a play"
+            : view === "popular"
+              ? "Most requested, fewest plays first"
+              : view === "mine"
+                ? user.name + " · Viewing history"
+                : user.name + " · Request history"}
+        </h2>
+        <p className="subtle">
+          {view === "old"
+            ? "Based on the first recorded Radarr or Sonarr import. Titles with missing dates or unknown plays are excluded."
+            : view === "popular"
+              ? "Overseerr requests for current titles, excluding declined requests. Ties are sorted by fewest plays."
+              : view === "mine"
+                ? count(
+                    mine.reduce((n, i) => n + (i.myPlays || 0), 0),
+                    "play",
+                  ) +
+                  " in your Plex profile. Sorted by your most recent viewing."
+                : "Overseerr requests linked to your Plex account for current titles, excluding declined requests."}
+        </p>
+        {!rows.length && (
+          <p className="subtle">
+            {!seen.length && view === "old"
+              ? "Plex history is unavailable."
+              : "No matching records. Missing history or account links can leave gaps."}
+          </p>
+        )}
+        {rows.slice(0, limit).map(({ item: i, when }, index) => (
+          <Link
+            className="insight-row"
+            key={i.id + "-" + index}
+            to={"/item/" + i.id}
+          >
+            <div>
+              <strong>{i.title}</strong>
+              <small>
+                {[
+                  i.type === "movie" ? "Movie" : "TV series",
+                  i.year || "",
+                  view === "popular"
+                    ? "First requested by " +
+                      (i.requester || "Name unavailable")
+                    : view === "mine"
+                      ? i.myLast
+                        ? "Last played " + date(i.myLast)
+                        : ""
+                      : view === "history"
+                        ? when
+                          ? "Requested " + date(when)
+                          : "Date unavailable"
+                        : "Imported " + date(i.importedAt!),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+              {view === "popular" && !!i.viewerCount && (
+                <small>
+                  Watched by{" "}
+                  {[
+                    ...(i.viewers || []),
+                    ...(i.viewerCount > (i.viewers?.length || 0)
+                      ? ["Name unavailable"]
+                      : []),
+                  ].join(", ")}
+                </small>
+              )}
+            </div>
+            <div>
+              <strong>
+                {view === "popular"
+                  ? count(i.requestCount!, "request")
+                  : view === "mine"
+                    ? count(i.myPlays || 0, "play")
+                    : view === "history"
+                      ? user.name
+                      : bytes(i.bytes)}
+              </strong>
+              <small>
+                {view === "mine"
+                  ? i.bytes
+                    ? bytes(i.bytes)
+                    : "Size unknown"
+                  : i.plays == null
+                    ? "Plays unknown"
+                    : count(i.plays, "play")}
+              </small>
+            </div>
+            <ChevronRight size={16} />
+          </Link>
+        ))}
+        {rows.length > limit && (
+          <button className="outline-btn" onClick={() => setLimit(limit + 30)}>
+            Show more
+          </button>
+        )}
+      </section>
+    </>
+  );
+}
+
+function PreviewWait({ cancel }: { cancel: () => void }) {
+  return (
+    <Dialog title="Preparing removal preview" onClose={cancel}>
+      <div className="dialog-body preview-wait" role="status">
+        <span aria-hidden="true" />
+        Checking your selection and file sizes. Nothing has been submitted.
+      </div>
+      <div className="dialog-actions">
+        <button className="outline-btn" onClick={cancel}>
+          Cancel preview
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function PlexLibrary({ kind }: { kind: "movie" | "series" | "search" | "starred" }) {
   const { items, user, removalEnabled, selected, selectMany } = useApp(),
     [params] = useSearchParams();
@@ -1018,9 +1235,9 @@ function PlexDetail() {
             ["Languages", item.languages?.join(", ") || "Unknown"],
             ["Recorded plays", item.plays?.toString() ?? "Unknown"],
             ["Unique viewers", item.viewerCount?.toString() ?? "Unknown"],
-            ["Watched by", item.viewerCount===0?"None recorded":[...(item.viewers||[]), ...((item.viewerCount||0)>(item.viewers?.length||0)?["Other accounts"]:[])].join(", ")||"Unknown"],
+            ["Watched by", item.viewerCount===0?"None recorded":[...(item.viewers||[]), ...((item.viewerCount||0)>(item.viewers?.length||0)?["Name unavailable"]:[])].join(", ")||"Unknown"],
             ["Last played", item.lastPlayed ? date(item.lastPlayed) : "Unknown"],
-            ["First requested by", item.requester || "Unknown"],
+            ["First requested by", item.requester || "Name unavailable"],
             ["First download import", item.importedAt ? date(item.importedAt) : "Unknown"],
             ["Added to Plex", item.addedAt ? date(item.addedAt) : "Unknown"],
           ].map(([k, v]) => (
@@ -1943,7 +2160,7 @@ function ReviewDialog({
             }
           }}
         >
-          {approving ? "Approve removal" : production ? "Submit request for review" : "Start 60-second window"}
+          {busy ? "Checking files…" : approving ? "Approve removal" : production ? "Submit request for review" : "Start 60-second window"}
         </button>
       </div>
     </Dialog>
@@ -2393,15 +2610,17 @@ function PlexActivityPage() {
       await refresh();
     } finally { setBusy(false); }
   }
+  const [loadingJob,setLoadingJob]=useState("");
   async function reviewJob(job: Job) {
     if (busy) return;
     setBusy(true);
     try {
+      setLoadingJob(job.id);
       const preview = await api<Preview>("/removals/review", { id: job.id });
       if (typeof preview.dryRun !== "boolean") throw new Error("Removal review unavailable");
       setReviewing({ job, preview });
     } catch (e) { notify((e as Error).message); await refresh(); }
-    finally { setBusy(false); }
+    finally { setLoadingJob(""); setBusy(false); }
   }
   const jobs = history.data?.jobs || [];
   const queue = (history.data?.queue || []).filter((j) => j.status === "awaiting_review");
@@ -2440,7 +2659,7 @@ function PlexActivityPage() {
                   <div><strong>{j.items.map((i) => i.title).join(", ")}</strong>
                     <small>{j.actor} · {count(j.files, "file")} · {bytes(j.bytes)}</small></div>
                   <div className="recommend-controls">
-                    <button className="primary-btn" disabled={busy} onClick={() => void reviewJob(j)}>{j.own && user.owner ? "Review my request" : "Review"}</button>
+                    <button className="primary-btn" disabled={busy} onClick={() => void reviewJob(j)}>{loadingJob===j.id?"Checking files…":j.own && user.owner ? "Review my request" : "Review"}</button>
                     <button className="outline-btn" disabled={busy} onClick={() => setRejecting(j)}>Reject</button>
                   </div>
                 </div>
@@ -2729,7 +2948,7 @@ function PlexAccessPage() {
               <div className="admin-row access-row" key={member.id}>
                 <div className="access-person">
                   <span className="avatar">{member.name.slice(0, 1)}</span>
-                  <div><strong>{member.name}</strong><small>Verified Plex member · {member.id}</small></div>
+                  <div><strong>{member.name}</strong><small>Verified Plex member</small></div>
                 </div>
                 <button className="primary-btn" disabled={!!busy}
                   onClick={() => void change(member, "approve")}>
@@ -2746,7 +2965,7 @@ function PlexAccessPage() {
                   <div className="admin-row access-row">
                     <div className="access-person">
                       <span className="avatar">{member.name.slice(0, 1)}</span>
-                      <div><strong>{member.name}</strong><small>{member.id === user.id ? "Owner" : member.status === "approved" ? "Approved" : member.status === "available" ? "Available" : "Revoked"}{member.deletionAdmin && member.id !== user.id ? " · Deletion admin" : ""} · {member.id}</small></div>
+                      <div><strong>{member.name}</strong><small>{member.id === user.id ? "Owner" : member.status === "approved" ? "Approved" : member.status === "available" ? "Available" : "Revoked"}{member.deletionAdmin && member.id !== user.id ? " · Deletion admin" : ""}</small></div>
                     </div>
                     <div className="recommend-controls">
                     {member.id !== user.id && member.status === "approved" && (
@@ -3178,7 +3397,7 @@ function App() {
   activeIdentity.current = authorized ? user?.id : undefined;
   const catalog = useQuery({
     queryKey: ["catalog", user?.id],
-    queryFn: () => api<{ items: Item[] }>("/catalog"),
+    queryFn: () => api<{ items: Item[];uniqueViewers?:number|null }>("/catalog"),
     enabled: authorized && (demo || plex),
     refetchInterval: demo ? 30000 : 300000,
     retry: (attempt, error) =>
@@ -3213,6 +3432,14 @@ function App() {
   const [selected, setSelected] = useState<Set<string>>(new Set()),
     [preview, setPreview] = useState<Preview | null>(null),
     [toast, setToast] = useState("");
+  const pendingPreview=useRef<AbortController|null>(null);
+  const [preparing,setPreparing]=useState(false);
+  function cancelPreview(){
+    pendingPreview.current?.abort();
+    pendingPreview.current=null;
+    setPreparing(false);
+  }
+  useEffect(()=>{cancelPreview();},[loc.key,user?.id,authorized]);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const notify = (m: string) => {
     setToast(m);
@@ -3252,18 +3479,24 @@ function App() {
   };
   const review = async (ids: string[], mode?: string) => {
     const requestedBy = activeIdentity.current;
-    if (!requestedBy) return;
+    if (!requestedBy || pendingPreview.current) return;
+    const controller=new AbortController();
+    pendingPreview.current=controller;
+    setPreparing(true);
     try {
       const chosenMode =
         mode ||
         (items.some((i) => ids.includes(i.id) && i.type === "series")
           ? "stop"
           : "files");
-      const p = await api<Preview>(demo ? "/preview" : "/removals/preview", { ids, mode: chosenMode });
+      const p = await api<Preview>(demo ? "/preview" : "/removals/preview", { ids, mode: chosenMode },controller.signal);
+      if(controller.signal.aborted)return;
       if (!demo && typeof p.dryRun !== "boolean") throw new Error("Removal preview unavailable");
       if (activeIdentity.current === requestedBy) setPreview({ ...p, mode: p.mode || (chosenMode === "stop" ? "stop" : "files") });
     } catch (e) {
-      if (activeIdentity.current === requestedBy) notify((e as Error).message);
+      if (!controller.signal.aborted && activeIdentity.current === requestedBy) notify((e as Error).message);
+    } finally {
+      if(pendingPreview.current===controller){pendingPreview.current=null;setPreparing(false)}
     }
   };
   const login = async (id: string) => {
@@ -3348,6 +3581,7 @@ function App() {
             ) : (
               <Routes>
                 <Route path="/" element={demo ? <Home /> : <PlexHome />} />
+                {!demo && <Route path="/insights" element={<Insights unique={catalog.data?.uniqueViewers}/>}/> }
                 <Route
                   path="/movies"
                   element={
@@ -3436,6 +3670,7 @@ function App() {
         </div>
         <MobileNav />
       </div>
+      {preparing && <PreviewWait cancel={cancelPreview}/>}
       {removalEnabled && preview && (
         <ReviewDialog
           preview={preview}

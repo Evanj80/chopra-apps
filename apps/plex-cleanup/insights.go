@@ -12,16 +12,24 @@ import (
 )
 
 type libraryInsights struct {
-	client                   *plex.Client
-	mu                       sync.Mutex
-	until                    time.Time
-	plays                    []plex.Play
-	names, imports, requests map[string]string
+	client         *plex.Client
+	mu             sync.Mutex
+	until          time.Time
+	plays          []plex.Play
+	names, imports map[string]string
+	requests       map[string]requestStats
 }
 
 func ext(kind string, id int64) string { return kind + strconv.FormatInt(id, 10) }
-func requests(ctx context.Context, c *mgr.ManagerClient) map[string]string {
-	out := map[string]string{}
+
+type requestStats struct {
+	first    string
+	count    int
+	byMember map[string][]string
+}
+
+func requests(ctx context.Context, c *mgr.ManagerClient) map[string]requestStats {
+	out := map[string]requestStats{}
 	first := map[string]int64{}
 	seen := map[int64]bool{}
 	for page := 0; page < 500; page++ {
@@ -43,17 +51,32 @@ func requests(ctx context.Context, c *mgr.ManagerClient) map[string]string {
 			} else if r.Type != "movie" {
 				continue
 			}
+			stats := out[key]
+			stats.count++
+			if stats.byMember == nil {
+				stats.byMember = map[string][]string{}
+			}
+			if r.RequestedBy.PlexID > 0 {
+				id := strconv.FormatInt(r.RequestedBy.PlexID, 10)
+				stamp := ""
+				if d, e := time.Parse(time.RFC3339, r.CreatedAt); e == nil {
+					stamp = d.UTC().Format(time.RFC3339)
+				}
+				stats.byMember[id] = append(stats.byMember[id], stamp)
+			}
+			out[key] = stats
 			if first[key] != 0 && first[key] < r.ID {
 				continue
 			}
 			first[key] = r.ID
-			delete(out, key)
-			for _, name := range []string{r.RequestedBy.DisplayName, r.RequestedBy.PlexUsername, r.RequestedBy.Username} {
-				if name != "" && !strings.Contains(name, "@") {
-					out[key] = name
+			stats.first = ""
+			for _, name := range []string{r.RequestedBy.PlexUsername, r.RequestedBy.DisplayName, r.RequestedBy.Username} {
+				if name != "" && name != strconv.FormatInt(r.RequestedBy.PlexID, 10) && !strings.Contains(name, "@") {
+					stats.first = name
 					break
 				}
 			}
+			out[key] = stats
 		}
 		if page+1 >= b.PageInfo.Pages {
 			if len(seen) != b.PageInfo.Results {
@@ -97,7 +120,7 @@ func imports(ctx context.Context, c *mgr.ManagerClient, service string) map[stri
 	}
 	return out
 }
-func (l *libraryInsights) apply(parent context.Context, m *managerPreview, items []plex.Item, out []Item) {
+func (l *libraryInsights) apply(parent context.Context, m *managerPreview, items []plex.Item, out []Item, member string) *int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if time.Now().After(l.until) {
@@ -129,18 +152,25 @@ func (l *libraryInsights) apply(parent context.Context, m *managerPreview, items
 		}
 		l.until = time.Now().Add(5 * time.Minute)
 	}
+	accounts := map[string]bool{}
 	index := map[string]int{}
 	viewers := map[int]map[string]bool{}
 	for i, v := range items {
 		index[v.Key] = i
+		out[i].MyPlays = v.ViewCount
+		if v.LastViewed > 0 {
+			out[i].MyLast = time.Unix(v.LastViewed, 0).UTC().Format(time.RFC3339)
+		}
 		if l.plays != nil {
 			out[i].Plays = new(int)
 			out[i].ViewerCount = new(int)
 		}
 		for _, g := range v.External {
 			k := v.Type + ":" + g
-			if name := l.requests[k]; name != "" {
-				out[i].Requester = name
+			if stats, ok := l.requests[k]; ok {
+				out[i].Requester = stats.first
+				out[i].RequestCount = stats.count
+				out[i].MyRequests = stats.byMember[member]
 			}
 			if d := l.imports[k]; d != "" {
 				out[i].ImportedAt = d
@@ -152,6 +182,7 @@ func (l *libraryInsights) apply(parent context.Context, m *managerPreview, items
 		if !ok {
 			continue
 		}
+		accounts[r.Account] = true
 		for _, key := range []string{r.Key, items[i].ParentKey, items[i].SeriesKey} {
 			j, ok := index[key]
 			if !ok || key == "" {
@@ -178,4 +209,9 @@ func (l *libraryInsights) apply(parent context.Context, m *managerPreview, items
 	for i := range out {
 		sort.Strings(out[i].Viewers)
 	}
+	if l.plays == nil {
+		return nil
+	}
+	n := len(accounts)
+	return &n
 }

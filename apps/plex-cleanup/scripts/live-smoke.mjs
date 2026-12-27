@@ -31,6 +31,8 @@ try {
     let executeOn = false;
     const removalJobs = [];
     let previewIds = [];
+    let releasePreview;
+    const previewGate = new Promise(resolve => {releasePreview = resolve});
     const currentId = () => state === "owner" ? "synthetic-owner" : state === "reviewer" ? "synthetic-reviewer" : "synthetic-user";
     const makePreview = (id = "preview-1") => ({
       id, items: previewIds.map((key) => items.find((i) => i.id === key)).filter(Boolean),
@@ -50,6 +52,7 @@ try {
         i === 4999
           ? "Distant Horizon"
           : "Synthetic Title " + String(i).padStart(4, "0"),
+      ...(i===4999 ? {plays:0,importedAt:"2021-01-01T00:00:00Z",requestCount:2,requester:"Casey",myRequests:["2021-01-01T00:00:00Z"]}:{}),
       year: 2020,
       type: "movie",
       summary: i === 4999 ? "<img src=x onerror=alert(1)>" : "Synthetic synopsis.",
@@ -109,6 +112,7 @@ try {
         const body = route.request().postDataJSON();
         if (path === "/api/removals/preview") {
           previewIds = body.ids;
+          await previewGate;
           assert(["files", "stop"].includes(body.mode));
           return route.fulfill({ json: makePreview() });
         }
@@ -244,7 +248,7 @@ try {
     await page.getByRole("heading", { name: "Manage access" }).waitFor();
     await page.getByRole("button", { name: "Import Plex users" }).click();
     const importedRow = page.locator(".access-row").filter({ hasText: "Imported member" });
-    await importedRow.getByText(/^Available · /).waitFor();
+    await importedRow.getByText(/^Available$/).waitFor();
     await importedRow.getByRole("button", { name: "Approve" }).click();
     await importedRow.getByRole("button", { name: "Grant deletion admin" }).click();
     await importedRow.getByRole("button", { name: "Remove deletion admin" }).click();
@@ -256,9 +260,9 @@ try {
     await page.getByRole("button", { name: "Cancel" }).click();
     await requestRow.getByRole("button", { name: "Revoke" }).click();
     await page.getByRole("button", { name: "Confirm revoke" }).click();
-    await requestRow.getByText(/^Revoked · /).waitFor();
+    await requestRow.getByText(/^Revoked$/).waitFor();
     await requestRow.getByRole("button", { name: "Approve" }).click();
-    await requestRow.getByText(/^Approved · /).waitFor();
+    await requestRow.getByText(/^Approved$/).waitFor();
     calls.length = 0;
     state = "keeps";
     await page.goto(origin + "/item/5000");
@@ -323,6 +327,17 @@ try {
     await page.reload();
     await page.getByRole("heading", { name: "Library overview" }).waitFor();
     removalOn = true;
+    await page.goto(origin + "/insights");
+    await page.locator(".insight-row").getByText("Distant Horizon").waitFor();
+    await page.getByRole("button",{name:/Requests vs/}).click();
+    await page.getByText(/First requested by Casey/).waitFor();
+    await page.locator(".insight-row").click();
+    await page.getByRole("button",{name:"Preview removal"}).click();
+    await page.getByRole("dialog",{name:"Preparing removal preview"}).waitFor();
+    releasePreview();
+    await page.getByRole("dialog",{name:"Prepare removal request"}).waitFor();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    await page.goto(origin);
     executeOn = true;
     await page.reload();
     await page.getByRole("heading", { name: "Library overview" }).waitFor();

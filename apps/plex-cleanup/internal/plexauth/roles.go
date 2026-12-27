@@ -32,7 +32,7 @@ func (a *Auth) SetDeletionAdmin(r *http.Request, target string, enabled bool) er
 		if !baseApproved(base, target) {
 			return ErrMemberInput
 		}
-		m = Member{ID: target, Name: "Plex member " + target, Status: "approved"}
+		m = Member{ID: target, Name: "Name unavailable", Status: "approved"}
 	}
 	if m.Status != "approved" {
 		return ErrMemberInput
@@ -131,7 +131,7 @@ func (a *Auth) ImportMembers(r *http.Request) (int, error) {
 			name = cleanName(u.Username)
 		}
 		if name == "" {
-			name = "Plex member " + key
+			name = "Name unavailable"
 		}
 		if old, exists := found[key]; exists && old != name {
 			return 0, ErrAuth

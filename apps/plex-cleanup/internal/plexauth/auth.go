@@ -421,11 +421,11 @@ func (a *Auth) verify(ctx context.Context, token string) (Identity, error) {
 	id := fmt.Sprint(u.ID)
 
 	name := u.Title
-	if name == "" {
+	if name == "" || name == id || strings.Contains(name, "@") {
 		name = u.Username
 	}
-	if name == "" {
-		name = "Plex member"
+	if name == "" || name == id || strings.Contains(name, "@") {
+		name = "Name unavailable"
 	}
 	return a.applyApproval(Identity{ID: id, Name: name, Eligible: true, Sections: ids, ServerToken: serverToken}, approval), nil
 }

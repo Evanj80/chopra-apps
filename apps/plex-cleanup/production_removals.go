@@ -94,6 +94,28 @@ func (p *production) scopedRemovalClient(key string, u plexauth.Identity) (*plex
 	return c.client, true
 }
 
+// Keep only the fields required for a first estimate. Confirmations, reviews
+// and execution always fetch new evidence, even within the cache lifetime.
+func previewSnapshot(items []plex.Item) []plex.Item {
+	out := make([]plex.Item, len(items))
+	for i, v := range items {
+		out[i] = plex.Item{Key: v.Key, Type: v.Type, ParentKey: v.ParentKey, SeriesKey: v.SeriesKey, Title: v.Title, Year: v.Year, Library: v.Library, Files: v.Files, Bytes: v.Bytes}
+	}
+	return out
+}
+func (p *production) estimateRemoval(ctx context.Context, u plexauth.Identity, key string, ids []string, mode string, now time.Time) (*removalPreview, error) {
+	p.mu.Lock()
+	c := p.cache[key]
+	p.mu.Unlock()
+	if key != "" && len(c.previewItems) > 0 && c.token == u.ServerToken && slices.Equal(c.sections, u.Sections) && now.Before(c.expires) && now.Before(c.previewUntil) {
+		if len(ids) == 0 || len(ids) > maxRemovalSelection || (mode != "stop" && mode != "files") {
+			return nil, removalError("Invalid selection or removal scope")
+		}
+		return p.buildRemoval(ctx, u, key, ids, mode, now, false, c.previewItems, nil)
+	}
+	return p.resolveRemoval(ctx, u, key, ids, mode, now, false)
+}
+
 // Resolve using a fresh scoped catalog and manager evidence. File paths and
 // credentials never enter the preview, fingerprint payload on disk, or queue.
 func (p *production) resolveRemoval(ctx context.Context, u plexauth.Identity, key string, ids []string, mode string, now time.Time, verify bool) (*removalPreview, error) {
@@ -487,7 +509,7 @@ func (p *production) removalHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "Invalid request")
 			return
 		}
-		v, e := p.resolveRemoval(r.Context(), u, key, b.IDs, b.Mode, now, false)
+		v, e := p.estimateRemoval(r.Context(), u, key, b.IDs, b.Mode, now)
 		if e != nil {
 			removalProblem(w, e)
 			return

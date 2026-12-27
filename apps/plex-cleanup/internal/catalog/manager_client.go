@@ -171,7 +171,9 @@ type OverseerrMedia struct {
 	Status    int    `json:"status"`
 }
 type OverseerrRequest struct {
+	CreatedAt   string `json:"createdAt"`
 	RequestedBy struct {
+		PlexID       int64  `json:"plexId"`
 		DisplayName  string `json:"displayName"`
 		PlexUsername string `json:"plexUsername"`
 		Username     string `json:"username"`

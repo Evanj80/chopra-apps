@@ -192,7 +192,7 @@ func (a *Auth) Members(r *http.Request) ([]Member, error) {
 	}
 	all := map[string]Member{}
 	for _, v := range append(append([]string{}, base.Approved...), base.Owner) {
-		all[v] = Member{ID: v, Name: "Plex member " + v, Status: "approved"}
+		all[v] = Member{ID: v, Name: "Name unavailable", Status: "approved"}
 	}
 	for k, m := range a.store.entries {
 
@@ -200,10 +200,14 @@ func (a *Auth) Members(r *http.Request) ([]Member, error) {
 	}
 	if m, ok := all[base.Owner]; ok {
 		m.Status = "approved"
+		m.Name = id.Name
 		all[base.Owner] = m
 	}
 	out := make([]Member, 0, len(all))
 	for _, m := range all {
+		if m.Name == m.ID || m.Name == "Plex member "+m.ID || strings.Contains(m.Name, "@") {
+			m.Name = "Name unavailable"
+		}
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -232,7 +236,7 @@ func (a *Auth) RequestAccess(r *http.Request) error {
 	}
 	name := cleanName(id.Name)
 	if name == "" {
-		name = "Plex member " + id.ID
+		name = "Name unavailable"
 	}
 	next := copyMembers(a.store.entries)
 	next[id.ID] = Member{ID: id.ID, Name: name, Status: "pending"}
@@ -264,7 +268,7 @@ func (a *Auth) SetMember(r *http.Request, target, status string) error {
 		if !baseApproved(base, target) {
 			return ErrMemberInput
 		}
-		m = Member{ID: target, Name: "Plex member " + target}
+		m = Member{ID: target, Name: "Name unavailable"}
 	}
 	if status != "approved" || m.Status != "approved" {
 		m.DeletionAdmin = false

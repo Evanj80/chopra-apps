@@ -128,6 +128,9 @@ func (s *keepStore) snapshot(server string) map[string][]Person {
 func keepPeople(people map[string]Person) []Person {
 	out := make([]Person, 0, len(people))
 	for _, p := range people {
+		if p.Name == "Plex member "+p.ID || p.Name == p.ID || strings.Contains(p.Name, "@") {
+			p.Name = "Name unavailable"
+		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -139,7 +142,7 @@ func (s *keepStore) set(server, id string, person Person, starred bool) ([]Perso
 	}
 	person.Name = keepName(person.Name)
 	if person.Name == "" {
-		person.Name = "Plex member " + person.ID
+		person.Name = "Name unavailable"
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

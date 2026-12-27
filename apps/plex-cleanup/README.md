@@ -2,6 +2,14 @@
 
 A standalone Go service with an embedded React interface. Local demo mode uses synthetic fixtures and SQLite. Plex mode provides authenticated, read-only catalog and artwork access. Manager writes default to disabled. Enabling live removal allows approved requests to delete media through Radarr and Sonarr. Demo sign-in is simulated and must never be exposed publicly.
 
+## Insights and removal previews
+
+Insights counts movies and series in the signed in member’s library. Series include episode plays. Viewer totals count distinct accounts across the authorized catalog. The storage figure is the sum of reported media sizes. Shared files can make it differ from physical disk usage.
+
+The 90 day view requires a known first import date and zero recorded plays. Requests are grouped by title and ranked by request count, then by fewest plays. Personal viewing uses the member’s Plex history. My requests includes nondeclined Overseerr requests linked to the member’s Plex account and matched to a current title. Missing names appear as “Name unavailable.”
+
+The first removal estimate can use a catalog snapshot up to five minutes old. Canceling the preview submits nothing. Submission refreshes the catalog, and review, approval and execution recheck the removal scope.
+
 ## Local development
 
 Requirements are Go 1.26.12 with CGO support, a C compiler, SQLite development headers and library, and Node.js 24 with npm. On Linux install the equivalent of `build-essential libsqlite3-dev`. macOS provides SQLite headers and libraries with the command line tools.
