@@ -9,3 +9,11 @@ export function libraryOrder(a:Title,b:Title,sort:string){
  const order=sort==="least"?plays||imported:sort==="earliest"?imported||plays:sort==="viewers"?ascending(a.viewerCount,b.viewerCount)||plays:ascending(stamp(a.addedAt),stamp(b.addedAt))
  return order||a.title.localeCompare(b.title)
 }
+
+export function sixMonthsAgo(now = new Date()) {
+  const cutoff = new Date(now.getTime());
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - 6, 1);
+  const lastDay = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+  return cutoff.setUTCDate(Math.min(day, lastDay));
+}

@@ -343,8 +343,9 @@ try {
     removalOn = true;
     await page.goto(origin + "/insights");
     await page.locator(".insight-row").getByText("Distant Horizon").waitFor();
-    await page.getByRole("button",{name:/Requests vs/}).click();
-    await page.getByText(/First requested by Casey/).waitFor();
+    await page.getByRole("button",{name:/Unwatched over 6 months/}).waitFor();
+    assert.equal(await page.locator(".insight-choices button").count(),3);
+    await page.getByRole("button",{name:/My requests/}).click();
     await page.locator(".insight-row").click();
     await page.getByRole("button",{name:"Preview removal"}).click();
     await page.getByRole("dialog",{name:"Preparing removal preview"}).waitFor();

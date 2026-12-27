@@ -1,4 +1,4 @@
-import {libraryOrder} from "./library";
+import {libraryOrder, sixMonthsAgo} from "./library";
 import React, {
   useEffect,
   useMemo,
@@ -634,18 +634,10 @@ function Insights({ unique }: { unique?: number | null }) {
   );
   const seen = titles.filter((i) => i.plays != null);
   const unwatched = seen.filter((i) => i.plays === 0);
+  const cutoff = sixMonthsAgo();
   const old = unwatched
-    .filter(
-      (i) =>
-        i.importedAt && Date.parse(i.importedAt) < Date.now() - 90 * 86400000,
-    )
+    .filter((i) => i.importedAt && Date.parse(i.importedAt) < cutoff)
     .sort((a, b) => libraryOrder(a, b, "earliest"));
-  const requested = titles
-    .filter((i) => i.requestCount)
-    .sort(
-      (a, b) =>
-        b.requestCount! - a.requestCount! || libraryOrder(a, b, "least"),
-    );
   const mine = titles
     .filter((i) => i.myPlays || i.myLast)
     .sort((a, b) => (b.myLast || "").localeCompare(a.myLast || ""));
@@ -654,17 +646,14 @@ function Insights({ unique }: { unique?: number | null }) {
     .sort((a, b) => b.when.localeCompare(a.when));
   const total = titles.reduce((n, i) => n + (i.bytes || 0), 0);
   const tabs = [
-    ["old", "Unwatched over 90 days", old.length],
-    ["popular", "Requests vs. plays", requested.length],
+    ["old", "Unwatched over 6 months", old.length],
     ["mine", "My viewing", mine.length],
     ["history", "My requests", history.length],
   ] as const;
   const rows =
     view === "history"
       ? history
-      : (view === "old" ? old : view === "popular" ? requested : mine).map(
-          (item) => ({ item, when: "" }),
-        );
+      : (view === "old" ? old : mine).map((item) => ({ item, when: "" }));
   const metrics = [
     [
       "Library size",
@@ -722,24 +711,19 @@ function Insights({ unique }: { unique?: number | null }) {
         <h2>
           {view === "old"
             ? "Oldest imports without a play"
-            : view === "popular"
-              ? "Most requested, fewest plays first"
-              : view === "mine"
-                ? user.name + " · Viewing history"
-                : user.name + " · Request history"}
+            : view === "mine"
+              ? user.name + " · Viewing history"
+              : user.name + " · Request history"}
         </h2>
         <p className="subtle">
           {view === "old"
-            ? "Based on the first recorded Radarr or Sonarr import. Titles with missing dates or unknown plays are excluded."
-            : view === "popular"
-              ? "Overseerr requests for current titles, excluding declined requests. Ties are sorted by fewest plays."
-              : view === "mine"
-                ? count(
-                    mine.reduce((n, i) => n + (i.myPlays || 0), 0),
-                    "play",
-                  ) +
-                  " in your Plex profile. Sorted by your most recent viewing."
-                : "Overseerr requests linked to your Plex account for current titles, excluding declined requests."}
+            ? "First imported more than six months ago with no recorded plays. Titles with missing dates or unknown plays are excluded."
+            : view === "mine"
+              ? count(
+                  mine.reduce((n, i) => n + (i.myPlays || 0), 0),
+                  "play",
+                ) + " in your Plex profile. Sorted by your most recent viewing."
+              : "Overseerr requests linked to your Plex account for current titles, excluding declined requests."}
         </p>
         {!rows.length && (
           <p className="subtle">
@@ -760,43 +744,27 @@ function Insights({ unique }: { unique?: number | null }) {
                 {[
                   i.type === "movie" ? "Movie" : "TV series",
                   i.year || "",
-                  view === "popular"
-                    ? "First requested by " +
-                      (i.requester || "Name unavailable")
-                    : view === "mine"
-                      ? i.myLast
-                        ? "Last played " + date(i.myLast)
-                        : ""
-                      : view === "history"
-                        ? when
-                          ? "Requested " + date(when)
-                          : "Date unavailable"
-                        : "Imported " + date(i.importedAt!),
+                  view === "mine"
+                    ? i.myLast
+                      ? "Last played " + date(i.myLast)
+                      : ""
+                    : view === "history"
+                      ? when
+                        ? "Requested " + date(when)
+                        : "Date unavailable"
+                      : "Imported " + date(i.importedAt!),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </small>
-              {view === "popular" && !!i.viewerCount && (
-                <small>
-                  Watched by{" "}
-                  {[
-                    ...(i.viewers || []),
-                    ...(i.viewerCount > (i.viewers?.length || 0)
-                      ? ["Name unavailable"]
-                      : []),
-                  ].join(", ")}
-                </small>
-              )}
             </div>
             <div>
               <strong>
-                {view === "popular"
-                  ? count(i.requestCount!, "request")
-                  : view === "mine"
-                    ? count(i.myPlays || 0, "play")
-                    : view === "history"
-                      ? user.name
-                      : bytes(i.bytes)}
+                {view === "mine"
+                  ? count(i.myPlays || 0, "play")
+                  : view === "history"
+                    ? user.name
+                    : bytes(i.bytes)}
               </strong>
               <small>
                 {view === "mine"
