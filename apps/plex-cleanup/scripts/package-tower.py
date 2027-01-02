@@ -2,13 +2,26 @@
 import hashlib
 import io
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 
 root = Path(__file__).resolve().parents[1]
 files = set("Dockerfile .dockerignore go.mod package.json package-lock.json index.html tsconfig.json vite.config.ts".split())
-for pattern in ("*.go", "internal/**/*.go", "src/*.ts", "src/*.tsx", "src/*.css"):
-    files.update(str(p.relative_to(root)) for p in root.glob(pattern) if not p.name.endswith("_test.go"))
+# Use the Git index for membership and the working tree for file contents.
+# Finder and sync clients can leave duplicate source files next to originals.
+tracked = set(subprocess.check_output(
+    ["git", "ls-files", "-z", "--", "."], cwd=root
+).decode().split("\0"))
+for name in tracked:
+    path = Path(name)
+    if path.suffix == ".go" and not name.endswith("_test.go"):
+        if path.parent == Path(".") or name.startswith("internal/"):
+            files.add(name)
+    elif path.parent == Path("src") and path.suffix in {".ts", ".tsx", ".css"}:
+        files.add(name)
+if files - tracked:
+    sys.exit("Missing tracked inputs: " + ", ".join(sorted(files - tracked)))
 for needed in ("insights.go", "removal_executor.go", "src/library.ts", "src/main.tsx"):
     if needed not in files:
         sys.exit("Missing release input: " + needed)

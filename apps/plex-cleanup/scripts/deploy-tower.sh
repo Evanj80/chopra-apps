@@ -8,8 +8,13 @@ live=false
 case "${1:-}" in
   "") ;;
   --enable-live-removals) live=true ;;
+  --release)
+    [[ $# == 1 ]] || exit 2
+    bash "$here/deploy-tower.sh"
+    exec bash "$here/deploy-tower.sh" --enable-live-removals
+    ;;
   --check) python3 "$here/package-tower.py" /dev/null; bash -n "$remote_script"; exit ;;
-  *) echo "Usage: bash scripts/deploy-tower.sh [--check|--enable-live-removals]"; exit 2 ;;
+  *) echo "Usage: bash scripts/deploy-tower.sh [--check|--release|--enable-live-removals]"; exit 2 ;;
 esac
 [[ $# -le 1 ]] || exit 2
 settings="$private_dir/CheckPlexPath.command"
@@ -142,7 +147,7 @@ log "Building and verifying the isolated service on Tower."
 if ! ssh "${ssh_options[@]}" "$destination" /bin/bash -s -- "$commit" "$nonce" "$machine" "$plex_url" "$gateway" "$replace" "$live" < "$remote_script" 2>/dev/null |
   while IFS= read -r line; do
     case "$line" in
-      "Removed stopped Purge backup "*|"Cleanup skipped a backup."|"Stopped: "*|"Plex identity, owner, HTTPS route and movie/show sections verified."|"Building packaged source in an isolated image."|"Purge deployed and verified. Signed-out catalog denied. Access settings preserved."|"Container: plex-cleanup. Network: proxynet. Published ports: none. SWAG unchanged.")
+      "Resend configuration loaded. Delivery has not been tested."|"No resend.json found. Email notifications are disabled."|"Removed stopped Purge backup "*|"Cleanup skipped a backup."|"Stopped: "*|"Plex identity, owner, HTTPS route and movie/show sections verified."|"Building packaged source in an isolated image."|"Purge deployed and verified. Signed-out catalog denied. Access settings preserved."|"Container: plex-cleanup. Network: proxynet. Published ports: none. SWAG unchanged.")
         log "$line" ;;
       "Previous managed container retained stopped as "*) log "Previous managed container retained stopped for rollback." ;;
     esac

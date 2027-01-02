@@ -51,6 +51,12 @@ json_query(){
       resource) jq -e --arg id "$arg" 'type == "array" and any(.[]; .clientIdentifier == $id and (.owned == true or .owned == 1) and ((.provides // "" | split(",") | index("server")) != null))' >/dev/null ;;
       sections) jq -er '[.MediaContainer.Directory[] | select(.type == "movie" or .type == "show") | .key | select(type == "string" and test("^[1-9][0-9]{0,18}$"))] | unique | select(length > 0) | join(",")' ;;
       approval) jq -e --arg owner "$arg" '.ownerId == $owner and .approvedIds == [$owner]' >/dev/null ;;
+      release) jq -er '.[0].Config |
+        .Labels["io.chopra.plex-purge.revision"] as $rev |
+        [.Env[] | select(startswith("PURGE_LIVE_REMOVALS="))] as $flags |
+        select(($rev | test("^[a-f0-9]{40}$")) and
+          ($flags == ["PURGE_LIVE_REMOVALS=false"] or $flags == ["PURGE_LIVE_REMOVALS=true"])) |
+        [$rev, ($flags[0] | split("=")[1])] | @tsv' ;;
       session) jq -e --argjson live "$live" '.mode=="plex" and .executionEnabled==$live and .readOnly==($live|not) and .dryRun==($live|not) and .removalEnabled==true and .fixture==false and .memberManagement==true and .user==null' >/dev/null ;;
       isolation) jq -e '.[0] | .HostConfig.ReadonlyRootfs and (.HostConfig.Privileged==false) and .Config.User=="65532:65532" and (.HostConfig.PortBindings|length==0) and (.NetworkSettings.Networks|keys==["proxynet"]) and (.Mounts|length==3) and any(.Mounts[];.Destination=="/library" and .RW==false) and any(.Mounts[];.Destination=="/data" and .RW) and any(.Mounts[];.Destination=="/run/secrets/plex-approvals" and .RW==false)' >/dev/null ;;
       *) return 1 ;;
@@ -127,7 +133,10 @@ sections_json="$(authenticated 'http://127.0.0.1:32400/library/sections' http)" 
 sections="$(printf '%s' "$sections_json" | json_query sections)" || fail "Movie and show section IDs unavailable."
 [[ -n "${oldstate:-}" ]] || fail "This upgrade requires an existing managed installation."
 if [[ "$live" == true ]]; then
-  docker inspect "$old_id" | jq -e --arg rev "$commit" '.[0].Config | .Labels["io.chopra.plex-purge.revision"]==$rev and (.Env|index("PURGE_LIVE_REMOVALS=false")!=null)' >/dev/null || fail "Deploy this exact version in preview mode first."
+  current="$(docker inspect "$old_id" | json_query release)" || fail "Could not verify the running revision and removal mode."
+  read -r revision mode <<< "$current"
+  [[ "$revision" == "$commit" ]] || fail "Running revision $revision differs from $commit. Run --release to verify a fresh preview."
+  [[ "$mode" == false ]] || fail "This revision already has live removals enabled. No changes made."
 fi
 if [[ "$replace" == 1 ]] && [[ -n "${oldstate:-}" ]]; then
   oldapproval="${oldstate%/state}/approvals/approvals.json"

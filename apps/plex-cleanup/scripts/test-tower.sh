@@ -26,3 +26,12 @@ bindings='{"ports":{"7878/tcp":[{"HostIp":"0.0.0.0","HostPort":"12345"},{"HostIp
 if published_port 5055 172.20.0.1 <<< "$bindings"; then exit 1; fi
 if published_port 8989 172.20.0.2 <<< "$bindings"; then exit 1; fi
 echo "Manager route fixtures passed."
+rev=0123456789012345678901234567890123456789
+for mode in false true; do
+  fixture="$(jq -n --arg rev "$rev" --arg mode "$mode" '[{Config:{Labels:{"io.chopra.plex-purge.revision":$rev},Env:["OTHER=ignored","PURGE_LIVE_REMOVALS="+$mode]}}]')"
+  [[ "$(json_query release <<< "$fixture")" == "$rev"$'\t'"$mode" ]]
+  if jq '.[0].Config.Env=[]' <<< "$fixture" | json_query release; then exit 1; fi
+  if jq '.[0].Config.Env+=["PURGE_LIVE_REMOVALS=false"]' <<< "$fixture" | json_query release; then exit 1; fi
+  if jq '.[0].Config.Labels={}' <<< "$fixture" | json_query release 2>/dev/null; then exit 1; fi
+done
+echo "Running revision and removal mode checks passed."

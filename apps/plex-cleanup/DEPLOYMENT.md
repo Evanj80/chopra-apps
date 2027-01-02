@@ -85,3 +85,9 @@ Email is optional. On Tower, create a private file at `/mnt/user/appdata/plex-cl
 ```
 
 The deployment copies this file into the private approvals mount. For other installations place it next to approvals.json. Each member can opt in from Notifications using their Plex email. The private queue stores subscribed addresses. Resend receives the address, generic message and opaque link. Disable tracking for the sending domain. Email retries stop after 24 hours and do not extend the hold. In app alerts work without email. Preview deployments can send opted in alerts when configured. Use synthetic data for tests.
+
+## Deploy preview and live together
+
+Run `bash scripts/deploy-tower.sh --release` to deploy a preview and then enable permanent removals after the automated checks pass. This replaces the service twice. If you want to inspect preview manually, use the separate commands above. A failed preview stops the sequence. Live activation requires the running preview to have the exact same source fingerprint.
+
+The packager reads the current contents of tracked build inputs. Add new source files to Git before deploying. Untracked copies are excluded. Local Go and TypeScript checks may still see duplicate files, so keep the checkout clean.
