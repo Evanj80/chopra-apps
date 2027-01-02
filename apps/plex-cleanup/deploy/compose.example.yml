@@ -1,0 +1,27 @@
+# Synthetic fixture rehearsal only. No host ports or public ingress.
+services:
+  plex-cleanup:
+    image: plex-cleanup:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PURGE_MODE: demo
+      PURGE_ADDR: 0.0.0.0:8788
+      PURGE_DB: /data/purge.db
+      PURGE_DEMO_NETWORK: "1"
+    volumes:
+      - purge-state:/data
+    networks:
+      - isolated
+    cpus: 1.0
+    mem_limit: 256m
+    restart: "no"
+networks:
+  isolated:
+    internal: true
+volumes:
+  purge-state:

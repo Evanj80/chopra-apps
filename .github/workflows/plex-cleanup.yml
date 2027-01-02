@@ -1,0 +1,69 @@
+name: Plex Cleanup checks
+on:
+  pull_request:
+    paths:
+      - 'apps/plex-cleanup/**'
+      - '.github/workflows/plex-cleanup.yml'
+  push:
+    branches: [main, feat/plex-purge]
+    tags: ['plex-cleanup-v*']
+    paths:
+      - 'apps/plex-cleanup/**'
+      - '.github/workflows/plex-cleanup.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/plex-cleanup
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/plex-cleanup/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build interface
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          google-chrome --version
+      - name: Test service
+        run: |
+          go vet ./...
+          go test -race ./...
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test browser flows
+        env:
+          CHROME_EXECUTABLE: /usr/bin/google-chrome
+          PURGE_SMOKE_URL: http://127.0.0.1:8788
+          PURGE_SCREENSHOT_DIR: ${{ runner.temp }}
+        run: |
+          go build -o "$RUNNER_TEMP/plex-cleanup-demo" .
+          PURGE_MODE=demo PURGE_ADDR=127.0.0.1:8788 \
+            PURGE_DB="$RUNNER_TEMP/plex-cleanup-demo.db" "$RUNNER_TEMP/plex-cleanup-demo" >/dev/null 2>&1 &
+          demo_pid=$!
+          trap 'kill "$demo_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:8788/ >/dev/null; then ready=1; break; fi
+            kill -0 "$demo_pid" 2>/dev/null || break
+            sleep 1
+          done
+          test "$ready" = 1
+          node scripts/smoke.mjs
+          node scripts/live-smoke.mjs
+      - name: Build isolated image
+        run: docker build --tag plex-cleanup:ci .
+      - name: Check isolated production container
+        run: bash deploy/ci-container-smoke.sh plex-cleanup:ci
